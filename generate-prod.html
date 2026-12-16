@@ -79,7 +79,7 @@
 <div class="prompt"><textarea id="prompt" placeholder="キャラクター、商品、シーン、動きを入力してください。"></textarea></div>
 <details class="settings"><summary>設定</summary><div class="settingsBody"><div class="field"><label>モデル</label><select id="model"><option value="bytedance/seedance-2.0">Seedance 2.0</option><option value="bytedance/seedance-2.0-fast">Seedance 2.0 Fast</option><option value="bytedance/seedance-2.5-standard">Seedance 2.5</option><option value="bytedance/seedance-2.5">Seedance 2.5 Turbo</option></select></div><div class="field"><label>アスペクト比</label><select id="aspect"><option value="9:16">9:16 スマホ縦</option><option value="16:9">16:9 横動画</option><option value="1:1">1:1 正方形</option></select></div><div class="field"><label>長さ</label><select id="duration"><option value="5">5秒</option><option value="8">8秒</option><option value="10">10秒</option><option value="15">15秒</option></select></div><div class="field"><label>解像度（非サブスクは最大720p）</label><select id="resolution"><option value="720p">720p</option><option value="480p">480p</option><option value="1080p">1080p</option></select></div></div></details>
 <button class="create" id="create">作成する ✦ 80</button>
-<p id="fastResolutionNotice" role="status" hidden></p><div id="creditStatus" style="display:none;margin-top:12px;background:rgba(251,113,133,.07);border:1px solid rgba(251,113,133,.28);border-radius:14px;padding:14px 16px;"></div><div id="planWarning" style="display:none;margin-top:10px;background:rgba(232,203,116,.07);border:1px solid rgba(232,203,116,.28);border-radius:14px;padding:12px 16px;color:#f4d98d;font-size:13px;font-weight:700;line-height:1.6">通常のSeedance 2.5生成は無料・購入クレジットまたは対象の有効なサブスクで利用できます。非サブスクは最大720p・ウォーターマーク付きです。1080pは有効なサブスク限定です（モデル・プランの対応範囲内）。曲アップロード・Seedance 2.5の絵コンテは有効なPremium以上のサブスクが必要です。<br><a href="./pricing.html#monthly" style="color:#fff;text-decoration:underline">プランを見る →</a></div><div id="comboWarning" style="display:none;margin-top:10px;background:rgba(251,113,133,.07);border:1px solid rgba(251,113,133,.28);border-radius:14px;padding:12px 16px;color:#fca5a5;font-size:13px;font-weight:700;line-height:1.5;"></div>
+<p id="kling45Notice" hidden>480pはドラフト、1080pは有効なサブスク限定です。音声付きで生成します。開始画像はJPG・PNGに対応し、縦横比は画像に従います。</p><p id="fastResolutionNotice" role="status" hidden></p><div id="creditStatus" style="display:none;margin-top:12px;background:rgba(251,113,133,.07);border:1px solid rgba(251,113,133,.28);border-radius:14px;padding:14px 16px;"></div><div id="planWarning" style="display:none;margin-top:10px;background:rgba(232,203,116,.07);border:1px solid rgba(232,203,116,.28);border-radius:14px;padding:12px 16px;color:#f4d98d;font-size:13px;font-weight:700;line-height:1.6">通常のSeedance 2.5生成は無料・購入クレジットまたは対象の有効なサブスクで利用できます。非サブスクは最大720p・ウォーターマーク付きです。1080pは有効なサブスク限定です（モデル・プランの対応範囲内）。曲アップロード・Seedance 2.5の絵コンテは有効なPremium以上のサブスクが必要です。<br><a href="./pricing.html#monthly" style="color:#fff;text-decoration:underline">プランを見る →</a></div><div id="comboWarning" style="display:none;margin-top:10px;background:rgba(251,113,133,.07);border:1px solid rgba(251,113,133,.28);border-radius:14px;padding:12px 16px;color:#fca5a5;font-size:13px;font-weight:700;line-height:1.5;"></div>
 <div class="mini"></div>
 <pre class="log" id="log"></pre>
 </section>
@@ -225,8 +225,8 @@
 <script>
 window.FlowVidAuthGuard.requireConfirmedUser(window.flowvidSupabaseClient?.());
 </script>
-<script src="./flowvid-history.js?v=114"></script>
-<script src="./flowvid-open-inline.js?v=4"></script>
+<script src="./flowvid-history.js?v=115"></script>
+<script src="./flowvid-open-inline.js?v=5"></script>
 
 <script>
 const $=id=>document.getElementById(id);
@@ -374,6 +374,29 @@ function clearAcceptedGenerationInputs(submission){
   if(submission.referenceDanceId&&typeof referenceDanceAsset!=='undefined'&&referenceDanceAsset?.id===submission.referenceDanceId){referenceDanceAsset=null;if($('danceFile'))$('danceFile').value='';syncReferenceDanceUi()}
   if(imagesCleared||submission.mode==='text_to_video')renderAssets();
 }
+const KLING45_MODEL='kwaivgi/kling-v4.5-preview';
+let kling45Rates=null;
+let kling45ViewOnly=false;
+if(typeof window!=='undefined')window.flowvidKling45Credits=function(duration,resolution){
+  const rate=kling45Rates?.[resolution];
+  return Number.isSafeInteger(rate)&&Number.isInteger(duration)&&duration>=3&&duration<=45?rate*duration:null;
+};
+function syncKling45ModelOption(){
+  const select=$('model');if(!select)return;
+  const allowed=!!kling45Rates&&!sbLocked&&(mode==='text_to_video'||mode==='image_to_video');
+  let option=Array.from(select.options).find(o=>o.value===KLING45_MODEL);
+  if(allowed&&!option){option=document.createElement('option');option.value=KLING45_MODEL;option.textContent='Kling 4.5 Preview';select.append(option);}
+  if(!allowed&&option){if(select.value===KLING45_MODEL)select.value='bytedance/seedance-2.0';option.remove();}
+}
+async function loadKling45Preview(){
+  try{
+    const response=await fetch('/api/seedance-start',{cache:'no-store'});
+    if(!response.ok)return;
+    const config=(await response.json())?.kling45;const rates=config?.creditsPerSecond;
+    if(!rates||!['480p','1080p'].every(r=>Number.isSafeInteger(rates[r])&&rates[r]>0&&rates[r]*45<=100000))return;
+    kling45Rates=rates;kling45ViewOnly=config.viewOnly===true;syncComboWarning();updateCreditUi();
+  }catch(_){}
+}
 const SEEDANCE_25_TURBO_MODEL='bytedance/seedance-2.5';
 const SEEDANCE_25_STANDARD_MODEL='bytedance/seedance-2.5-standard';
 function isSeedance25Model(model){return model===SEEDANCE_25_TURBO_MODEL||model===SEEDANCE_25_STANDARD_MODEL}
@@ -410,6 +433,7 @@ function seedance20Right480Credits(model,resolution,mode,duration,aspectRatio='9
 }
 
 function creditEstimate(){const duration=Number($('duration')?.value||5);const resolution=$('resolution')?.value||'720p';const model=$('model')?.value||'bytedance/seedance-2.0-fast';
+  if(model===KLING45_MODEL)return window.flowvidKling45Credits(duration,resolution);
   const minimum=seedance20Minimum(model,resolution,duration,$('aspect')?.value||'9:16');
   // refs: 参照画像の枚数目安。絵コンテタブの確定フロー(sbLocked)は専用画像1枚として扱い、
   // 通常のリファレンスタブは画像の内容にかかわらず実際のアップロード完了枚数(urls.length)、
@@ -431,7 +455,7 @@ function updateCreditUi(){
     const blockedByAudio=REFERENCE_AUDIO_UI_ENABLED&&!!audioAsset&&(!canUseReferenceAudio()||audioAsset.status!=='completed');
     const blockedByDance=(LEGACY_REFERENCE_DANCE_ENABLED&&!!referenceDanceAsset&&(!canUseReferenceDance()||referenceDanceAsset.status!=='ready'))||($('model')?.value===SEEDANCE_25_TURBO_MODEL&&$('resolution')?.value==='480p'&&(!LEGACY_REFERENCE_DANCE_ENABLED||referenceDanceAsset?.status!=='ready'));
     const blockedByImage=imageMode&&(list.some(a=>a.status==='pending'||a.status==='uploading'||a.status==='failed')||list.filter(a=>a.status==='completed').length===0);
-    if(isSeedance25Model($('model')?.value)&&!canUseSelectedSeedance25()){
+    if($('model')?.value===KLING45_MODEL&&kling45ViewOnly){btn.disabled=true;btn.textContent='画面確認用 ✦ '+c;}else if(isSeedance25Model($('model')?.value)&&!canUseSelectedSeedance25()){
       btn.disabled=true;
       btn.textContent=sbLocked?'絵コンテは有効なPremium以上が必要です':'無料・購入クレジットまたは対象サブスクが必要です';
     }else{
@@ -456,16 +480,22 @@ function syncSelectModelCapabilities(modelId,durationId,resolutionId,aspectId){
   const preservePending480=danceForm&&referenceDanceAccessPending;
   const isStandard=modelId===SEEDANCE_25_STANDARD_MODEL;
   const isFast=modelId==='bytedance/seedance-2.0-fast';
-  const no1080=isStandard||isFast||!resolution1080Access;
-  const reset1080=isStandard||isFast||(generationAccessLoaded&&!resolution1080Access);
+  const reviewKling=modelId===KLING45_MODEL&&kling45ViewOnly;
+  const no1080=isStandard||isFast||(!resolution1080Access&&!reviewKling);
+  const reset1080=isStandard||isFast||(generationAccessLoaded&&!resolution1080Access&&!reviewKling);
   const notice=$(resolutionId==='sbResolution'?'sbFastResolutionNotice':'fastResolutionNotice');
   if(notice){if(isFast&&$(resolutionId)?.value==='1080p'){notice.textContent='Fastは480p・720pに対応しています。解像度を720pに変更しました。設定をご確認のうえ生成してください。';notice.hidden=false}else if(generationAccessLoaded&&!resolution1080Access&&$(resolutionId)?.value==='1080p'){notice.textContent='1080pは有効なサブスク限定です。720pに変更しました。設定をご確認のうえ生成してください。';notice.hidden=false}else if(!generationAccessLoaded&&$(resolutionId)?.value==='1080p'){notice.textContent='1080pの利用資格を確認できるまで設定を保持しています。確認後に設定と消費クレジットをご確認ください。';notice.hidden=false}else if(!isFast&&resolution1080Access){notice.hidden=true}}
-  const durationEl=$(durationId);if(durationEl){const current=Number(durationEl.value);const allowed=is25?Array.from({length:27},(_,i)=>i+4):[5,8,10,15];durationEl.replaceChildren(...allowed.map(sec=>{const option=document.createElement('option');option.value=String(sec);option.textContent=sec+'秒';return option}));durationEl.value=String(allowed.includes(current)?current:5)}
+  const durationEl=$(durationId);if(durationEl){const current=Number(durationEl.value);const allowed=modelId===KLING45_MODEL?Array.from({length:43},(_,i)=>i+3):is25?Array.from({length:27},(_,i)=>i+4):[5,8,10,15];durationEl.replaceChildren(...allowed.map(sec=>{const option=document.createElement('option');option.value=String(sec);option.textContent=sec+'秒';return option}));durationEl.value=String(allowed.includes(current)?current:5)}
   const resolutionEl=$(resolutionId);if(resolutionEl){const opt1080=Array.from(resolutionEl.options).find(o=>o.value==='1080p');if(opt1080){opt1080.disabled=no1080;opt1080.hidden=no1080}const opt480=Array.from(resolutionEl.options).find(o=>o.value==='480p');if(opt480){opt480.disabled=isTurbo&&!dance480;opt480.hidden=isTurbo&&!dance480}if((isTurbo&&!dance480&&!preservePending480&&resolutionEl.value==='480p')||(reset1080&&resolutionEl.value==='1080p'))resolutionEl.value='720p'}
-  const aspectEl=$(aspectId);if(aspectEl){const optWide=Array.from(aspectEl.options).find(o=>o.value==='21:9');if(optWide){optWide.disabled=!is25;optWide.hidden=!is25}if(!is25&&aspectEl.value==='21:9')aspectEl.value='16:9'}
+  const aspectEl=$(aspectId);if(aspectEl){const optWide=Array.from(aspectEl.options).find(o=>o.value==='21:9');if(optWide){optWide.disabled=!is25&&modelId!==KLING45_MODEL;optWide.hidden=optWide.disabled}if(!is25&&modelId!==KLING45_MODEL&&aspectEl.value==='21:9')aspectEl.value='16:9'}
 }
 function isComboBlocked(){const m=$('model')?.value||'';const r=$('resolution')?.value||'';return r==='1080p'&&(m==='bytedance/seedance-2.0-fast'||(m==='bytedance/seedance-2.0-lite'&&mode==='reference_to_video'))}
-function syncComboWarning(){const mo=$('model')?.value||'';syncSelectModelCapabilities(mo,'duration','resolution','aspect');const isFastLite=mo==='bytedance/seedance-2.0-fast'||mo==='bytedance/seedance-2.0-lite';const isStandard=mo===SEEDANCE_25_STANDARD_MODEL;const isRefMode=mode==='reference_to_video';const resEl=$('resolution');if(resEl){const opt1080=Array.from(resEl.options).find(o=>o.value==='1080p');if(opt1080)opt1080.disabled=!resolution1080Access||isStandard||mo==='bytedance/seedance-2.0-fast'||(isFastLite&&isRefMode);}const el=$('comboWarning');if(!el)return;const blocked=isComboBlocked();if(blocked){el.textContent='このモデルとリファレンスモードでは1080pを利用できません。';el.style.display='block';}else el.style.display='none';}
+function syncComboWarning(){syncKling45ModelOption();const mo=$('model')?.value||'';syncSelectModelCapabilities(mo,'duration','resolution','aspect');
+  const isKling45=mo===KLING45_MODEL;const preview=isKling45&&kling45ViewOnly;const note=$('kling45Notice');if(note){note.hidden=!isKling45;note.textContent=(preview?'画面確認用のプレビューです。生成は開始できません。 ':'')+'480pはドラフト、1080pは有効なサブスク限定です。音声付きで生成します。開始画像はJPG・PNGに対応し、縦横比は画像に従います。';}
+  const opt720=Array.from($('resolution').options).find(o=>o.value==='720p');if(opt720){opt720.hidden=isKling45;opt720.disabled=isKling45;}
+  if(isKling45&&(!['480p','1080p'].includes($('resolution').value)||(!preview&&!resolution1080Access&&$('resolution').value==='1080p')))$('resolution').value='480p';
+  $('aspect').disabled=sbLocked||(isKling45&&mode==='image_to_video');
+const isFastLite=mo==='bytedance/seedance-2.0-fast'||mo==='bytedance/seedance-2.0-lite';const isStandard=mo===SEEDANCE_25_STANDARD_MODEL;const isRefMode=mode==='reference_to_video';const resEl=$('resolution');if(resEl){const opt1080=Array.from(resEl.options).find(o=>o.value==='1080p');if(opt1080)opt1080.disabled=(!resolution1080Access&&!preview)||isStandard||mo==='bytedance/seedance-2.0-fast'||(isFastLite&&isRefMode);}const el=$('comboWarning');if(!el)return;const blocked=isComboBlocked();if(blocked){el.textContent='このモデルとリファレンスモードでは1080pを利用できません。';el.style.display='block';}else el.style.display='none';}
 
 function setMode(m){
   if(!STORYBOARD_UI_ENABLED&&m==='storyboard')m='text_to_video';
@@ -651,7 +681,7 @@ function updateUploadProgressUi(){
 // JPEG/PNG/WEBPのみを対象に、長辺最大2048pxへ縮小(拡大はしない)。JPEG/WEBPは品質約0.88、
 // 透過を保つためPNGはPNGのまま再エンコードする。変換に失敗した場合はnullを返し、
 // 呼び出し側は元画像を送らずfailedとして扱う。
-function prepareImageForUpload(file){
+function prepareImageForUpload(file,{kling45=false}={}){
   return new Promise(resolve=>{
     try{
       const type=(file&&file.type)||'';
@@ -672,7 +702,7 @@ function prepareImageForUpload(file){
             const ctx=canvas.getContext('2d');
             if(!ctx){resolve(null);return}
             ctx.drawImage(img,0,0,w,h);
-            const outType=type==='image/png'?'image/png':type;
+            const outType=kling45&&type==='image/webp'?'image/png':type;
             const dataUrl=outType==='image/png'?canvas.toDataURL(outType):canvas.toDataURL(outType,0.88);
             if(!dataUrl||dataUrl.indexOf('data:')!==0){resolve(null);return}
             resolve({dataUrl,contentType:outType});
@@ -741,11 +771,13 @@ async function uploadOneAsset(asset,token,syncReferenceState=true){
   asset.status='uploading';asset.error='';
   renderAssets();
   try{
-    const prepared=await prepareImageForUpload(asset.file);
+    const kling45=!syncReferenceState&&$('model')?.value===KLING45_MODEL;
+    const prepared=kling45?await prepareImageForUpload(asset.file,{kling45}):await prepareImageForUpload(asset.file);
     if(!prepared){asset.status='failed';asset.error='画像の変換に失敗しました';return}
     const blob=dataUrlToBlob(prepared.dataUrl);
     if(!blob){asset.status='failed';asset.error='画像の変換に失敗しました';return}
-    const filename=(asset.file&&asset.file.name)||'reference.jpg';
+    let filename=(asset.file&&asset.file.name)||'reference.jpg';
+    if(kling45) filename=filename.replace(/\.[^.]*$/,'')+(prepared.contentType==='image/png'?'.png':'.jpg');
 
     let urlRes,urlData=null;
     try{
@@ -956,6 +988,7 @@ function showCreditShortage(needed,balance){const el=$('creditStatus');if(!el)re
 function hideCreditStatus(){const el=$('creditStatus');if(el)el.style.display='none'}
 
 async function start(){
+  if($('model')?.value===KLING45_MODEL&&kling45ViewOnly)return;
   if(isSeedance25Model($('model')?.value)&&!canUseSelectedSeedance25()){syncSeedance25PlanUi();$('planWarning')?.scrollIntoView({behavior:'smooth',block:'nearest'});return}
   if(REFERENCE_AUDIO_UI_ENABLED&&audioAsset&&(!canUseReferenceAudio()||audioAsset.status!=='completed'))return;
   if(LEGACY_REFERENCE_DANCE_ENABLED&&referenceDanceAsset&&(!canUseReferenceDance()||referenceDanceAsset.status!=='ready'))return;
@@ -1473,7 +1506,7 @@ if(!sbRestored){
   // 最初からvideo_editへ復元する。
   if(q==='video_edit'){onVideoEditTab()}else{setMode(['image_to_video','text_to_video','storyboard','reference_to_video'].includes(q)?q:'text_to_video')}
 }
-renderAssets();syncReferenceAudioUi();syncReferenceDanceUi();syncComboWarning();updateCreditUi();loadGenerationPlan();loadReferenceDanceAccess();
+renderAssets();syncReferenceAudioUi();syncReferenceDanceUi();syncComboWarning();updateCreditUi();loadGenerationPlan();loadReferenceDanceAccess();loadKling45Preview();
 
 // ---- pending tasks ----
 const _pendingPollers={};

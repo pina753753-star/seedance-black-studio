@@ -27,6 +27,8 @@ const {
   klingDance
 } = require('./reference-dance.js');
 
+const { KLING45_MODEL, KLING45_ENDPOINTS, KLING45_CREDITS_PER_SECOND, kling45Enabled, kling45UiPreview, buildKling45Payload } = require('./kling45-preview');
+
 const OPENROUTER_VIDEO_ENDPOINT = 'https://openrouter.ai/api/v1/videos';
 const WAVESPEED_API_BASE = 'https://api.wavespeed.ai/api/v3';
 const SEEDANCE_25_TURBO_MODEL = 'bytedance/seedance-2.5';
@@ -36,6 +38,7 @@ const REFERENCE_DANCE_START_MARGIN_MS = (REFERENCE_DANCE_SIGNED_URL_TTL_SECONDS 
 const SEEDANCE_25_MODELS = new Set([SEEDANCE_25_TURBO_MODEL, SEEDANCE_25_STANDARD_MODEL]);
 const MAX_ESTIMATED_CREDITS = 100000;
 const WAVESPEED_MODELS = Object.freeze({
+  [KLING45_MODEL]: KLING45_ENDPOINTS,
   [SEEDANCE_25_TURBO_MODEL]: Object.freeze({
     text: 'bytedance/seedance-2.5/text-to-video-turbo',
     image: 'bytedance/seedance-2.5/image-to-video-turbo',
@@ -400,6 +403,8 @@ return async function handler(req, res) {
       method: 'POST',
       provider: 'openrouter (Seedance 2.0) or wavespeed (Seedance 2.5 standard/Turbo)',
       model: DEFAULT_MODEL,
+      kling45: (kling45Enabled(process.env) || kling45UiPreview(process.env))
+        ? { creditsPerSecond: KLING45_CREDITS_PER_SECOND, viewOnly: kling45UiPreview(process.env) } : null,
       note: 'POST only. Authorization: Bearer <supabase-jwt> required.',
       requiredEnv: 'OPENROUTER_API_KEY and WAVESPEED_API_KEY for Seedance 2.5 standard/Turbo'
     });
@@ -450,6 +455,37 @@ return async function handler(req, res) {
     });
     if (!options.ok) return res.status(400).json({ ok: false, error: options.error, message: options.message });
     const { resolution, aspectRatio, duration, mode, model } = options;
+    const isKling45 = model === KLING45_MODEL;
+    const kling45FirstFrame = isKling45 ? String(body.first_frame_url || '').trim() : '';
+    if (isKling45) {
+      if (!kling45Enabled(process.env)) {
+        return res.status(503).json({ ok: false, error: 'kling45_unavailable', message: 'Kling 4.5 Previewは現在利用できません。' });
+      }
+      if (body.reference_video_asset_id || body.dance_method || body.ui_origin === 'storyboard'
+          || body.reference_audio_paths?.length || body.reference_urls?.length || body.referenceUrls?.length
+          || body.reference_url || body.frame_images?.length || body.input_references?.length) {
+        return res.status(400).json({ ok: false, error: 'kling45_unsupported_input', message: 'Kling 4.5 Previewはテキストまたは開始画像1枚に対応しています。' });
+      }
+      if (mode === 'image_to_video' ? !kling45FirstFrame : Boolean(kling45FirstFrame)) {
+        return res.status(400).json({ ok: false, error: 'kling45_invalid_first_frame', message: '画像モードでは開始画像を1枚指定してください。' });
+      }
+      if (mode === 'image_to_video') {
+        let validImage = false;
+        try {
+          const parsed = new URL(kling45FirstFrame);
+          validImage = parsed.origin === new URL(SUPABASE_URL).origin
+            && !parsed.username && !parsed.password
+            && parsed.pathname.startsWith('/storage/v1/object/public/' + encodeURIComponent(process.env.SUPABASE_REFERENCE_BUCKET || 'reference-images') + '/seedance/')
+            && /\.(?:jpe?g|png)$/i.test(parsed.pathname);
+        } catch (_) {}
+        if (!validImage) {
+          return res.status(400).json({ ok: false, error: 'kling45_invalid_image_format', message: 'Pina StudioからJPGまたはPNGの開始画像を添付してください。' });
+        }
+      }
+      if (body.generate_audio === false) {
+        return res.status(400).json({ ok: false, error: 'kling45_audio_required', message: 'Kling 4.5 Previewは音声付きで生成します。' });
+      }
+    }
     // estimated_credits: omitted (legacy clients) is allowed; a present value must
     // be a JSON integer 1..MAX_ESTIMATED_CREDITS, otherwise refuse before any
     // moderation, reservation, deduction or provider call.
@@ -460,6 +496,9 @@ return async function handler(req, res) {
         return res.status(400).json({ ok: false, error: 'invalid_estimated_credits', message: '表示金額を確認できませんでした。ページを再読み込みして、もう一度お試しください。' });
       }
       confirmedCredits = raw;
+    }
+    if (isKling45 && confirmedCredits === null) {
+      return res.status(400).json({ ok: false, error: 'invalid_estimated_credits', message: '表示クレジットを確認してから、もう一度お試しください。' });
     }
     const uiOrigin = body.ui_origin === 'storyboard' && mode === 'reference_to_video' ? 'storyboard' : '';
     const referenceDanceAssetId = String(body.reference_video_asset_id || '').trim();
@@ -484,6 +523,13 @@ return async function handler(req, res) {
     let klingOrientation = 'image';
     let generationPlan = 'free';
     let generationAccess;
+    if (isKling45) {
+      const entitlement = await getSeedance25Entitlement(db, user.id);
+      if (!entitlement.ok) return res.status(503).json({ ok: false, error: 'plan_check_unavailable' });
+      if (!entitlement.allowed) return res.status(403).json({ ok: false, error: 'kling45_credits_required', message: 'Kling 4.5 Previewには利用可能なクレジットが必要です。' });
+      generationAccess = entitlement;
+      generationPlan = entitlement.plan;
+    }
     if (SEEDANCE_25_MODELS.has(model)) {
       const entitlement = (referenceDanceAssetId && !isKlingDance) || uiOrigin === 'storyboard' || mode === 'storyboard'
         ? await getSeedance25SubscriptionEntitlement(db, user.id)
@@ -617,7 +663,7 @@ return async function handler(req, res) {
       }
       referenceDanceSignedUrl = signedVideo.signedUrl;
     }
-    const provider = SEEDANCE_25_MODELS.has(model) ? 'wavespeed' : 'openrouter';
+    const provider = WAVESPEED_MODELS[model] ? 'wavespeed' : 'openrouter';
     const apiKey = provider === 'wavespeed'
       ? (process.env.WAVESPEED_API_KEY || '')
       : (process.env.OPENROUTER_API_KEY || '');
@@ -988,7 +1034,9 @@ return async function handler(req, res) {
     // 2.5 variants use WaveSpeed's request shape, but their endpoint IDs remain
     // separate so standard and Turbo can never be substituted implicitly.
     const payload = provider === 'wavespeed'
-      ? isKlingDance
+      ? isKling45
+        ? buildKling45Payload({ prompt: providerPrompt, duration, resolution, mode, aspectRatio, firstFrameUrl: kling45FirstFrame })
+      : isKlingDance
         ? klingDance.buildKlingDancePayload({
           prompt: providerPrompt,
           imageUrl: collectWaveSpeedReferenceImageUrls({ frameImages, inputReferences, firstFrameUrl, referenceUrl, referenceUrls })[0],

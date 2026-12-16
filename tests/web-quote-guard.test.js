@@ -69,15 +69,16 @@ async function runStart(bodyOverrides = {}, { balance = 5000, hooks = {} } = {})
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
     module, exports: module.exports,
     require: name => Object.hasOwn(stubs, name) ? stubs[name] : localRequire(name),
-    process: { env: { WAVESPEED_API_KEY: 'mock-only', OPENROUTER_API_KEY: 'mock-only' } },
+    process: { env: { WAVESPEED_API_KEY: 'mock-only', OPENROUTER_API_KEY: 'mock-only', ...(hooks.env || {}) } },
     console: { log() {}, warn() {}, error() {} }, URL,
     fetch: async (url, options) => {
       providerCalls.push({ url, payload: JSON.parse(options.body) }); events.push('provider');
+      if (hooks.providerReject) return { ok: false, status: 503, text: async () => 'upstream unavailable' };
       return { ok: true, status: 200, text: async () => JSON.stringify({ data: { id: 'prediction-1', status: 'created' } }) };
     }
   }, { filename });
   const res = { status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; }, setHeader() {} };
-  await module.exports({ method: 'POST', body: {
+  await module.exports({ method: hooks.method || 'POST', body: {
     prompt: 'A calm lake', model: 'bytedance/seedance-2.5', mode: 'text_to_video',
     resolution: '720p', duration: 5, aspect_ratio: '16:9', ...bodyOverrides
   } }, res);
@@ -402,4 +403,103 @@ test('the same 480p request without ui_origin=storyboard is the new 20-credit pr
   const r = await runStart({ model: 'bytedance/seedance-2.0-fast', resolution: '480p', duration: 5, aspect_ratio: '16:9', mode: 'reference_to_video', reference_url: 'https://example.test/a.png', reference_urls: ['https://example.test/a.png'], estimated_credits: 20 });
   assert.equal(r.res.code, 202, JSON.stringify(r.res.body));
   assert.equal(deductions(r)[0].args.p_credit_cost, 20);
+});
+
+const kling45 = 'kwaivgi/kling-v4.5-preview';
+const previewEnv = { KLING45_PREVIEW_ENABLED: 'true' };
+const previewStart = (overrides, hooks) => runStart({
+  model: kling45, duration: 5, resolution: '480p', estimated_credits: 75, ...overrides
+}, { hooks: { env: previewEnv, ...hooks } });
+
+test('Kling 4.5 is hidden by default and the same guarded endpoint serves the current rates', async () => {
+  const off = await previewStart({}, { env: {} });
+  assert.equal(off.res.code, 503);
+  noSideEffects(off);
+  assert.equal((await previewStart({}, { method: 'GET', env: {} })).res.body.kling45, null);
+  assert.equal((await previewStart({}, { method: 'GET', env: { ...previewEnv, WAVESPEED_API_KEY: '' } })).res.body.kling45, null);
+  const on = await previewStart({}, { method: 'GET' });
+  assert.equal(on.res.body.kling45.creditsPerSecond['480p'], 15);
+  assert.equal(on.res.body.kling45.creditsPerSecond['1080p'], 35);
+  noSideEffects(on);
+});
+
+test('Kling 4.5 moderates then charges and sends exact text and image schemas', async () => {
+  const textJob = await previewStart();
+  assert.equal(textJob.res.code, 202, JSON.stringify(textJob.res.body));
+  assert.equal(deductions(textJob)[0].args.p_credit_cost, 75);
+  assert.deepEqual(textJob.providerCalls, [{
+    url: 'https://api.wavespeed.ai/api/v3/' + kling45 + '/text-to-video',
+    payload: { prompt: 'A calm lake', duration: 5, resolution: '480p', aspect_ratio: '16:9' }
+  }]);
+  assert.ok(textJob.events.indexOf('moderation') < textJob.events.indexOf('provider'));
+  const image = 'https://jflpjsdjmlkmkqfahxwy.supabase.co/storage/v1/object/public/reference-images/seedance/preview.png';
+  const imageJob = await previewStart({ mode: 'image_to_video', first_frame_url: image, duration: 45, resolution: '1080p', estimated_credits: 1575 });
+  assert.equal(imageJob.res.code, 202, JSON.stringify(imageJob.res.body));
+  assert.equal(deductions(imageJob)[0].args.p_credit_cost, 1575);
+  assert.deepEqual(imageJob.providerCalls, [{
+    url: 'https://api.wavespeed.ai/api/v3/' + kling45 + '/image-to-video',
+    payload: { prompt: 'A calm lake', duration: 45, resolution: '1080p', image }
+  }]);
+  assert.equal(imageJob.calls.moderation[0].images[0], image);
+});
+
+test('Kling 4.5 rejects unsupported settings, inaccessible mode and stale quotes before billing or moderation', async () => {
+  for (const [payload, error] of [
+    [{ duration: 46 }, 'invalid_duration'],
+    [{ duration: 2 }, 'invalid_duration'],
+    [{ resolution: '720p' }, 'invalid_resolution'],
+    [{ mode: 'reference_to_video' }, 'invalid_mode'],
+    [{ mode: 'storyboard' }, 'invalid_mode'],
+    [{ reference_audio_paths: ['not-an-approved-path'] }, 'kling45_unsupported_input'],
+    [{ mode: 'image_to_video' }, 'kling45_invalid_first_frame'],
+    [{ mode: 'image_to_video', first_frame_url: 'https://example.com/image.png' }, 'kling45_invalid_image_format'],
+    [{ generate_audio: false }, 'kling45_audio_required'],
+    [{ estimated_credits: undefined }, 'invalid_estimated_credits'],
+    [{ estimated_credits: 74 }, 'credit_cost_changed']
+  ]) {
+    const result = await previewStart(payload);
+    assert.equal(result.res.body.error, error);
+    noSideEffects(result);
+  }
+  const unsubscribed = await previewStart({ resolution: '1080p', estimated_credits: 175 }, { access: { hasActiveSubscription: false } });
+  assert.equal(unsubscribed.res.body.error, 'resolution_subscription_required');
+  noSideEffects(unsubscribed);
+});
+
+test('Kling 4.5 provider rejection refunds once via the shared WaveSpeed path', async () => {
+  const job = await previewStart({}, { providerReject: true });
+  assert.equal(job.res.code, 502);
+  assert.equal(job.res.body.refunded, true);
+  assert.equal(job.res.body.creditRefunded, 75);
+  assert.equal(job.rpcCalls.filter(c => c.name === 'refund_generation_task_atomic').length, 1);
+  assert.equal(deductions(job).length, 1);
+});
+
+test('Kling 4.5 main and shared UI calculators use the same server quote as the API', () => {
+  const html = fs.readFileSync(path.resolve(__dirname, '../generate-prod.html'), 'utf8');
+  const shared = fs.readFileSync(path.resolve(__dirname, '../flowvid-open-inline.js'), 'utf8');
+  const mainSnippet = html.slice(html.indexOf('const KLING45_MODEL='), html.indexOf('const SEEDANCE_25_TURBO_MODEL='));
+  const sharedSnippet = shared.slice(shared.indexOf('  function computeCredits('), shared.indexOf('  function calculateCredits()'));
+  const context = { window: {} };
+  vm.runInNewContext(mainSnippet + sharedSnippet, context);
+  const quote = (duration, resolution) => context.window.flowvidComputeCredits({ model: kling45, duration, resolution, mode: 'image_to_video' });
+  assert.equal(quote(5, '480p'), null);
+  vm.runInNewContext("kling45Rates={'480p':15,'1080p':35};", context);
+  for (const duration of [3,5,45]) {
+    for (const resolution of ['480p','1080p']) {
+      assert.equal(quote(duration,resolution), calculateVideoCreditCost({ model: kling45, duration, resolution }));
+    }
+  }
+  assert.equal(quote(5,'720p'), null);
+  assert.equal(quote(46,'480p'), null);
+});
+
+test('review branch displays quotes without allowing any Kling 4.5 submission even with a key and enabled flag', async () => {
+  const env = { ...previewEnv, VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'codex/kling45-preview' };
+  const config = await previewStart({}, { method: 'GET', env });
+  assert.equal(config.res.body.kling45.viewOnly, true);
+  noSideEffects(config);
+  const submission = await previewStart({}, { env });
+  assert.equal(submission.res.code, 503);
+  noSideEffects(submission);
 });
