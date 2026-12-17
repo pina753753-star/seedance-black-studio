@@ -12,8 +12,14 @@ function kling45UiPreview(env = process.env) {
   return env.VERCEL_ENV === 'preview' && env.VERCEL_GIT_COMMIT_REF === 'codex/kling45-preview';
 }
 function kling45Enabled(env = process.env) {
-  if (kling45UiPreview(env)) return false;
-  return env.KLING45_PREVIEW_ENABLED === 'true' && Boolean(String(env.WAVESPEED_API_KEY || '').trim());
+  if (kling45UiPreview(env) || !String(env.WAVESPEED_API_KEY || '').trim()) return false;
+  // Explicit project settings still win, including an emergency off switch.
+  const flag = String(env.KLING45_PREVIEW_ENABLED || '').trim();
+  if (flag) return flag === 'true';
+  // Only turn on the feature in Pina Studio's authorized Git production release.
+  return env.VERCEL_ENV === 'production'
+    && env.VERCEL_GIT_REPO_ID === '1242448862'
+    && env.VERCEL_GIT_COMMIT_REF === 'main';
 }
 function kling45Credits(duration, resolution) {
   const rate = KLING45_CREDITS_PER_SECOND[resolution];
