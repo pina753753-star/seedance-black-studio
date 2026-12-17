@@ -545,3 +545,33 @@ test('Kling review keeps 1080p without a false downgrade notice and does not dis
   assert.equal(notice.hidden, false);
   assert.match(notice.textContent, /有効なサブスク限定/);
 });
+
+test('Kling launch defaults on only for the authorized main production Git deployment', async () => {
+  const { kling45Enabled } = require('../api/_lib/kling45-preview');
+  const production = {
+    WAVESPEED_API_KEY: 'mock',
+    VERCEL_ENV: 'production',
+    VERCEL_GIT_REPO_ID: '1242448862',
+    VERCEL_GIT_COMMIT_REF: 'main',
+  };
+  assert.equal(kling45Enabled(production), true);
+  for (const rejection of [
+    { WAVESPEED_API_KEY: '' },
+    { VERCEL_ENV: 'preview' },
+    { VERCEL_ENV: 'development' },
+    { VERCEL_GIT_REPO_ID: undefined },
+    { VERCEL_GIT_REPO_ID: '123' },
+    { VERCEL_GIT_COMMIT_REF: 'other' },
+    { KLING45_PREVIEW_ENABLED: 'false' },
+    { KLING45_PREVIEW_ENABLED: 'typo' },
+    { VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'codex/kling45-preview', KLING45_PREVIEW_ENABLED: 'true' },
+  ]) {
+    assert.equal(kling45Enabled({ ...production, ...rejection }), false, JSON.stringify(rejection));
+  }
+  const reply = await previewStart({}, { method: 'GET', env: production });
+  assert.equal(reply.res.code, 200);
+  assert.equal(reply.res.body.kling45.viewOnly, false);
+  assert.equal(reply.res.body.kling45.creditsPerSecond['480p'], 15);
+  assert.equal(reply.res.body.kling45.creditsPerSecond['1080p'], 35);
+  noSideEffects(reply);
+});
