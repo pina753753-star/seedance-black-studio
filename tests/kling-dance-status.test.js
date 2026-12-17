@@ -167,3 +167,21 @@ test('existing 16-20 s motion tasks (character_orientation video) keep working w
   await failed.poll();
   assert.equal(failed.rpcCalls.filter(c => c.name === 'refund_generation_task_atomic').length, 1);
 });
+
+test('long Kling 4.5 image job uses shared WaveSpeed settlement and does not reprocess a completed result', async () => {
+  const taskOverrides = {
+    model: 'kwaivgi/kling-v4.5-preview', mode: 'image_to_video', credit_cost: 1575,
+    created_at: new Date(Date.now() - 40 * 60_000).toISOString(), settings: { watermark_required: false },
+  };
+  const done = setup({ taskOverrides, provider: () => ({ status: 200, body: { data: { status: 'completed', outputs: [OUT] } } }) });
+  assert.equal((await done.poll()).body.done, true);
+  assert.equal((await done.poll()).body.done, true);
+  assert.equal(done.tasks[0].status, 'completed');
+  assert.equal(done.tasks[0].credit_cost, 1575);
+  assert.equal(done.uploads.length, 1);
+  assert.equal(done.rpcCalls.length, 0);
+  const fail = setup({ taskOverrides, provider: () => ({ status: 200, body: { data: { status: 'failed', error: 'mock vendor failure' } } }) });
+  assert.equal((await fail.poll()).body.refunded, true);
+  await fail.poll();
+  assert.equal(fail.rpcCalls.filter(c => c.name === 'refund_generation_task_atomic').length, 1);
+});

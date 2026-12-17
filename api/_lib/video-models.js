@@ -8,6 +8,8 @@
 //   request shape, and a no-credit request preview have been reviewed.
 // - null means unverified and MUST NOT be interpreted as supported.
 
+const { KLING45_MODEL, KLING45_ENDPOINTS } = require('./kling45-preview');
+
 const MODEL_STATUS = Object.freeze({
   ACTIVE: 'active',
   CANDIDATE: 'candidate',
@@ -15,6 +17,23 @@ const MODEL_STATUS = Object.freeze({
 });
 
 const VIDEO_MODELS = Object.freeze({
+  [KLING45_MODEL]: Object.freeze({
+    id: KLING45_MODEL,
+    displayName: 'Kling 4.5 Preview',
+    provider: 'wavespeed',
+    providerModels: KLING45_ENDPOINTS,
+    status: MODEL_STATUS.ACTIVE,
+    enabledForGeneration: true,
+    metadataConfidence: 'provider_documented_preview_flag_required',
+    durations: Object.freeze({ min: 3, max: 45, integerOnly: true }),
+    resolutions: Object.freeze(['480p', '1080p']),
+    aspectRatios: Object.freeze(['9:16', '16:9', '1:1', '4:3', '3:4', '21:9']),
+    modes: Object.freeze(['text_to_video', 'image_to_video']),
+    generateAudio: Object.freeze({ supported: true, currentDefault: true, canDisable: false }),
+    pricingProfile: 'kling45_wave_preview_v1',
+    notes: Object.freeze(['480p is Draft Mode; draft-to-video is not integrated.'])
+  }),
+
   'bytedance/seedance-2.0': Object.freeze({
     id: 'bytedance/seedance-2.0',
     displayName: 'Seedance 2.0',

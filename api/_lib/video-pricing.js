@@ -3,6 +3,8 @@
 const { getVideoModel, isGenerationEnabledModel } = require('./video-models');
 const { referenceDanceCredits } = require('./reference-dance.js');
 
+const { KLING45_MODEL, kling45Credits } = require('./kling45-preview');
+
 const MIN_CREDITS = 50;
 const MAX_CREDITS = 400;
 const PRICING_SAFETY_MULTIPLIER = 1.15;
@@ -74,6 +76,7 @@ function calculateVideoCreditCost(input) {
     throw error;
   }
 
+  if (modelId === KLING45_MODEL) return kling45Credits(duration, resolution);
   const model = getVideoModel(modelId);
   const profile = PRICING_PROFILES[model.pricingProfile];
   if (!profile) {

@@ -214,3 +214,65 @@ test('8. _ptInsertCard(): queued/processing新規カード挿入ロジックは�
 test('8. loadPendingTasks(): STALE_MS/MAX_AGE_MSしきい値は無変更', () => {
   assert.match(loadPendingTasks, /const STALE_MS=30\*60\*1000;const MAX_AGE_MS=24\*60\*60\*1000;/);
 });
+
+test('a long Kling 4.5 job reopens once and completes under the original task ID', async () => {
+  const vm = require('node:vm');
+  const model = 'kwaivgi/kling-v4.5-preview';
+  const now = Date.parse('2026-12-17T07:00:00Z');
+  const added = new Set(), timers = new Map(), requests = [], completed = [], failures = [];
+  let number = 0, phase = 'done';
+  const task = (id, minutes, selectedModel = model, polling = true) => ({
+    id, model: selectedModel, api_provider: 'wavespeed',
+    created_at: new Date(now - minutes * 60_000).toISOString(),
+    polling_url: polling ? 'https://api.wavespeed.ai/api/v3/predictions/' + id + '/result' : '',
+  });
+  const tasks = [task('m29',29),task('m30',30),task('m31',31),task('m40',40),
+    task('outside',1441),task('other',31,'legacy'),task('no-poll',31,model,false)];
+  const list = {
+    insertAdjacentHTML: (_, id) => { assert.ok(!added.has(id)); added.add(id); },
+    querySelector: () => added.size ? {} : null,
+  };
+  const context = vm.createContext({
+    KLING45_MODEL: model, _activePtId: null, mode: 'image_to_video',
+    Date: class extends Date { static now() { return now; } },
+    document: { querySelector: selector => added.has(selector.split('"')[1]) ? {} : null },
+    $: id => id === 'pendingList' ? list : { style: {} },
+    _ptCard: t => t.id, _ptProgressTimers: {}, _ptProgressStart() {},
+    _pendingPollers: {}, _ptPollState: {}, _ptSetNet() {},
+    _ptComplete: (id,url) => completed.push([id,url]),
+    _ptFail: (...args) => failures.push(args),
+    ptPollClass: (_, result) => result.status,
+    findVideo: result => result.url,
+    getToken: async () => 'mock',
+    setInterval: fn => (timers.set(++number, fn), number),
+    clearInterval: id => timers.delete(id),
+    setTimeout: () => 999, clearTimeout() {}, AbortController, URLSearchParams,
+    fetch: async (url, options) => {
+      assert.ok(!options.method || options.method === 'GET');
+      requests.push(url);
+      if (url === '/api/pending-tasks') return { ok: true, json: async () => ({ tasks }) };
+      assert.ok(url.startsWith('/api/seedance-status?'));
+      return { ok: true, json: async () => ({ status: phase, url: 'mock-result', refunded: phase==='failed' }) };
+    },
+  });
+  const pollStart = source.indexOf('function _ptStartPoll(');
+  const pollEnd = source.indexOf('async function loadPendingTasks(', pollStart);
+  vm.runInContext(source.slice(pollStart,pollEnd) + 'async ' + loadPendingTasks, context);
+  await context.loadPendingTasks();
+  await context.loadPendingTasks();
+  assert.deepEqual([...added], ['m29','m30','m31','m40']);
+  assert.equal(timers.size, 4);
+  for (const fn of timers.values()) await fn();
+  assert.equal(timers.size, 0);
+  assert.deepEqual(completed, [...added].map(id => [id,'mock-result']));
+  assert.equal(requests.length, 6);
+  assert.equal(failures.length, 0);
+
+  phase = 'failed';
+  context._ptStartPoll(task('failed',40));
+  context._ptStartPoll(task('failed',40));
+  assert.equal(timers.size, 1);
+  for (const fn of timers.values()) await fn();
+  assert.equal(timers.size, 0);
+  assert.deepEqual(failures, [['failed',null,true]]);
+});

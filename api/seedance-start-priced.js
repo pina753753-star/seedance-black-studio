@@ -1,11 +1,13 @@
 const coreHandler = require('./_lib/seedance-start.js');
 
+const { KLING45_MODEL } = require('./_lib/kling45-preview');
+
 const DEFAULT_MODEL = 'bytedance/seedance-2.0';
 const FAST_MODEL = 'bytedance/seedance-2.0-fast';
 const LEGACY_LITE_MODEL = 'bytedance/seedance-2.0-lite';
 const SEEDANCE_25_MODEL = 'bytedance/seedance-2.5';
 const SEEDANCE_25_STANDARD_MODEL = 'bytedance/seedance-2.5-standard';
-const ALLOWED_MODELS = new Set([DEFAULT_MODEL, FAST_MODEL, SEEDANCE_25_MODEL, SEEDANCE_25_STANDARD_MODEL]);
+const ALLOWED_MODELS = new Set([DEFAULT_MODEL, FAST_MODEL, SEEDANCE_25_MODEL, SEEDANCE_25_STANDARD_MODEL, KLING45_MODEL]);
 
 function jsonBody(req) {
   if (typeof req.body === 'string') {
