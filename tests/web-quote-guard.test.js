@@ -503,3 +503,45 @@ test('review branch displays quotes without allowing any Kling 4.5 submission ev
   assert.equal(submission.res.code, 503);
   noSideEffects(submission);
 });
+
+test('Kling review keeps 1080p without a false downgrade notice and does not disable normal warnings', () => {
+  const html = fs.readFileSync(path.resolve(__dirname, '../generate-prod.html'), 'utf8');
+  const snippet = html.slice(html.indexOf('function syncSelectModelCapabilities('), html.indexOf('function isComboBlocked('));
+  const notice = { hidden: false, textContent: 'previous warning' };
+  const resolution = { value: '1080p', options: [{ value: '1080p' }, { value: '480p' }] };
+  const context = vm.createContext({
+    $: id => ({ resolution, fastResolutionNotice: notice })[id],
+    KLING45_MODEL: kling45,
+    kling45ViewOnly: true,
+    resolution1080Access: false,
+    generationAccessLoaded: false,
+    LEGACY_REFERENCE_DANCE_ENABLED: false,
+    SEEDANCE_25_TURBO_MODEL: 'turbo',
+    SEEDANCE_25_STANDARD_MODEL: 'standard',
+    isSeedance25Model: () => false,
+  });
+  vm.runInContext(snippet, context);
+  const sync = model => context.syncSelectModelCapabilities(model, 'duration', 'resolution', 'aspect');
+  for (const mode of ['text_to_video', 'image_to_video']) {
+    context.mode = mode;
+    for (const loaded of [false, true]) {
+      context.generationAccessLoaded = loaded;
+      notice.hidden = false;
+      sync(kling45);
+      assert.equal(resolution.value, '1080p');
+      assert.equal(resolution.options[0].disabled, false);
+      assert.equal(notice.hidden, true);
+    }
+  }
+  sync('bytedance/seedance-2.0-fast');
+  assert.equal(resolution.value, '720p');
+  assert.equal(notice.hidden, false);
+  assert.match(notice.textContent, /Fastは480p・720p/);
+
+  context.kling45ViewOnly = false;
+  resolution.value = '1080p';
+  sync('bytedance/seedance-2.0');
+  assert.equal(resolution.value, '720p');
+  assert.equal(notice.hidden, false);
+  assert.match(notice.textContent, /有効なサブスク限定/);
+});
