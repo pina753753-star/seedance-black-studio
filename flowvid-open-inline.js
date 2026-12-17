@@ -40,6 +40,7 @@ function seedance20Right480Credits(model,resolution,mode,duration,aspectRatio='9
 }
 
   function computeCredits({duration,resolution,model,mode,plan,aspectRatio,aspect_ratio,storyboardOrigin}){
+    if(model==='kwaivgi/kling-v4.0/reference-to-video')return window.flowvidKling40ReferenceCredits?.(duration,resolution)??null;
     if(model==='kwaivgi/kling-v4.5-preview')return window.flowvidKling45Credits?.(duration,resolution)??null;
     const right480=seedance20Right480Credits(model,resolution,mode,duration,aspectRatio||aspect_ratio||'9:16',storyboardOrigin===true);
     if(right480!==null)return right480;
