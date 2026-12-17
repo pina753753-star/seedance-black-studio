@@ -575,3 +575,129 @@ test('Kling launch defaults on only for the authorized main production Git deplo
   assert.equal(reply.res.body.kling45.creditsPerSecond['1080p'], 35);
   noSideEffects(reply);
 });
+
+const k40 = 'kwaivgi/kling-v4.0/reference-to-video';
+const k40Images = ['lake.png','beach.jpg'].map(name =>
+  'https://jflpjsdjmlkmkqfahxwy.supabase.co/storage/v1/object/public/reference-images/seedance/' + name
+);
+const k40Env = { KLING40_REFERENCE_ENABLED: 'true' };
+const k40Start = (overrides, hooks) => runStart({
+  model: k40, mode: 'reference_to_video', aspect_ratio: 'auto',
+  reference_urls: k40Images, reference_url: k40Images[0], estimated_credits: 100, ...overrides
+}, { hooks: { env: k40Env, ...hooks } });
+
+test('Kling 4.0 reference defaults off and review cannot submit with an enabled flag', async () => {
+  for (const env of [{}, { ...k40Env, WAVESPEED_API_KEY: '' }, { ...k40Env, VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'codex/kling40-reference' }]) {
+    const cfg = await k40Start({}, { env, method: 'GET' });
+    assert.equal(cfg.res.body.kling40Reference?.viewOnly ?? false, env.VERCEL_ENV === 'preview');
+    const post = await k40Start({}, { env });
+    assert.equal(post.res.body.error, 'kling40_reference_unavailable');
+    noSideEffects(post);
+  }
+  const cfg = await k40Start({}, { method: 'GET' });
+  assert.equal(cfg.res.body.kling40Reference.creditsPerSecond['720p'], 20);
+  assert.equal(cfg.res.body.kling40Reference.creditsPerSecond['1080p'], 30);
+  assert.equal(cfg.res.body.kling40Reference.viewOnly, false);
+});
+
+test('Kling 4.0 moderates all references then reserves and charges exact price; sends WaveSpeed references, not a first frame', async () => {
+  const r = await k40Start({ prompt: 'Show the lake in @Image1 beside @Image2' });
+  assert.equal(r.res.code, 202, JSON.stringify(r.res.body));
+  assert.deepEqual(Array.from(r.calls.moderation[0].images), k40Images);
+  assert.ok(r.events.indexOf('moderation') < r.events.indexOf('reserve_generation_task'));
+  assert.ok(r.events.indexOf('deduct_generation_credits_atomic') < r.events.indexOf('provider'));
+  assert.equal(deductions(r).length, 1);
+  assert.equal(deductions(r)[0].args.p_credit_cost, 100);
+  assert.deepEqual(r.providerCalls, [{ url: 'https://api.wavespeed.ai/api/v3/' + k40, payload: {
+    prompt: 'Show the lake in @Image1 beside @Image2', images: k40Images, duration: 5,
+    resolution: '720p', aspect_ratio: 'auto', dynamic_range: 'sdr'
+  } }]);
+});
+
+test('Kling 4.0 rejects unsupported controls and stale quotes before moderation, reservation or charge', async () => {
+  for (const [body, expected] of [
+    [{ mode: 'image_to_video' }, 'invalid_mode'],
+    [{ resolution: '480p' }, 'invalid_resolution'],
+    [{ resolution: '4k' }, 'invalid_resolution'],
+    [{ duration: 31 }, 'invalid_duration'],
+    [{ aspect_ratio: '3:4' }, 'invalid_aspect_ratio'],
+    [{ reference_urls: [] }, 'kling40_reference_required'],
+    [{ reference_urls: Array(10).fill(k40Images[0]) }, 'kling40_reference_required'],
+    [{ reference_urls: [k40Images[0], k40Images[0]] }, 'kling40_reference_invalid_image'],
+    [{ reference_url: k40Images[1] }, 'kling40_reference_required'],
+    [{ reference_urls: [k40Images[0], 'https://example.test/b.png'] }, 'kling40_reference_invalid_image'],
+    [{ reference_urls: [k40Images[0], k40Images[1] + '?token=no'] }, 'kling40_reference_invalid_image'],
+    [{ reference_urls: [k40Images[0], k40Images[1].replace('.jpg','.webp')] }, 'kling40_reference_invalid_image'],
+    [{ reference_video_asset_id: 'not-an-approved-asset' }, 'kling40_reference_unsupported'],
+    [{ reference_video_urls: [k40Images[0]] }, 'kling40_reference_unsupported'],
+    [{ reference_audio_paths: ['no'] }, 'kling40_reference_unsupported'],
+    [{ first_frame_url: k40Images[0] }, 'kling40_reference_unsupported'],
+    [{ ui_origin: 'storyboard' }, 'kling40_reference_unsupported'],
+    [{ estimated_credits: undefined }, 'invalid_estimated_credits'],
+    [{ estimated_credits: 99 }, 'credit_cost_changed'],
+    [{ estimated_credits: 101 }, 'credit_cost_changed'],
+    [{ duration: 30 }, 'credit_cost_changed']
+  ]) {
+    const r = await k40Start(body);
+    assert.equal(r.res.body.error, expected, JSON.stringify(body));
+    noSideEffects(r);
+  }
+  const unsubscribed = await k40Start({ resolution: '1080p', estimated_credits: 150 }, { access: { hasActiveSubscription: false } });
+  assert.equal(unsubscribed.res.body.error, 'resolution_subscription_required');
+  noSideEffects(unsubscribed);
+});
+
+test('Kling 4.0 shares moderation safety and provider failure refund', async () => {
+  const denied = await k40Start({}, { moderationDecision: { ok: false, status: 422, error: 'moderation_blocked' } });
+  assert.equal(denied.providerCalls.length, 0);
+  assert.equal(denied.rpcCalls.length, 0);
+  const r = await k40Start({}, { providerReject: true });
+  assert.equal(r.res.code, 502);
+  assert.equal(r.res.body.creditRefunded, 100);
+  assert.equal(r.rpcCalls.filter(c => c.name === 'refund_generation_task_atomic').length, 1);
+});
+
+test('Kling 4.0 option is isolated to ordinary references, and both UI price calculators use the server quote', async () => {
+  const html = fs.readFileSync(path.resolve(__dirname, '../generate-prod.html'), 'utf8');
+  const shared = fs.readFileSync(path.resolve(__dirname, '../flowvid-open-inline.js'), 'utf8');
+  const mainSnippet = html.slice(html.indexOf('const KLING45_MODEL='), html.indexOf('const SEEDANCE_25_TURBO_MODEL='));
+  const sharedSnippet = shared.slice(shared.indexOf('  function computeCredits('), shared.indexOf('  function calculateCredits()'));
+  const options = [];
+  const select = { options, value: '', append: o => options.push(o) };
+  const context = { window: {}, $: id => id==='model'?select:null, mode: 'reference_to_video', sbLocked: false,
+    syncComboWarning() {}, updateCreditUi() {}, document: { createElement() { return { remove() { options.splice(options.indexOf(this),1); } }; } },
+    fetch: async () => ({ ok: true, json: async () => ({ kling45: null, kling40Reference: { creditsPerSecond: { '720p': 20, '1080p': 30 }, viewOnly: true } }) }) };
+  vm.createContext(context);
+  vm.runInContext(mainSnippet + sharedSnippet, context);
+  assert.equal(context.window.flowvidKling40ReferenceCredits(5,'720p'),null);
+  await vm.runInContext('loadKling45Preview()',context);
+  const sync = () => vm.runInContext('syncKling40ReferenceOption()',context);
+  for (const mode of ['text_to_video','image_to_video','reference_to_video','dance','storyboard']) {
+    context.mode = mode;
+    sync();
+    assert.equal(options.some(o=>o.value===k40),mode==='reference_to_video');
+  }
+  context.mode='reference_to_video';
+  sync();select.value=k40;context.sbLocked=true;sync();
+  assert.equal(select.value,'bytedance/seedance-2.0');
+  assert.equal(options.length,0);
+  for (const duration of [3,5,30]) for (const resolution of ['720p','1080p']) {
+    const expected = calculateVideoCreditCost({ model:k40, duration, resolution });
+    assert.equal(context.window.flowvidKling40ReferenceCredits(duration,resolution),expected);
+    assert.equal(context.window.flowvidComputeCredits({model:k40,mode:'reference_to_video',duration,resolution}),expected);
+  }
+  assert.equal(context.window.flowvidKling40ReferenceCredits(5,'4k'),null);
+});
+
+test('Kling 4.0 is on only in the intended production release without an explicit flag', async () => {
+  const env = { VERCEL_ENV: 'production', VERCEL_GIT_REPO_ID: '1242448862', VERCEL_GIT_COMMIT_REF: 'main' };
+  const on = await k40Start({}, { method: 'GET', env });
+  assert.equal(on.res.body.kling40Reference.viewOnly, false);
+  for (const patch of [
+    { VERCEL_GIT_REPO_ID: 'wrong' }, { VERCEL_GIT_COMMIT_REF: 'other' },
+    { VERCEL_ENV: 'preview' }, { WAVESPEED_API_KEY: '' }, { KLING40_REFERENCE_ENABLED: 'false' },
+  ]) {
+    const res = await k40Start({}, { method: 'GET', env: { ...env, ...patch } });
+    assert.equal(res.res.body.kling40Reference, null);
+  }
+});

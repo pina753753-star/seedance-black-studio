@@ -10,6 +10,8 @@
 
 const { KLING45_MODEL, KLING45_ENDPOINTS } = require('./kling45-preview');
 
+const { KLING40_REFERENCE_MODEL, KLING40_REFERENCE_ENDPOINTS } = require('./kling40-reference');
+
 const MODEL_STATUS = Object.freeze({
   ACTIVE: 'active',
   CANDIDATE: 'candidate',
@@ -17,6 +19,23 @@ const MODEL_STATUS = Object.freeze({
 });
 
 const VIDEO_MODELS = Object.freeze({
+  [KLING40_REFERENCE_MODEL]: Object.freeze({
+    id: KLING40_REFERENCE_MODEL,
+    displayName: 'Kling 4.0',
+    provider: 'wavespeed',
+    providerModels: KLING40_REFERENCE_ENDPOINTS,
+    status: MODEL_STATUS.ACTIVE,
+    enabledForGeneration: true,
+    metadataConfidence: 'provider_documented_flag_required',
+    durations: Object.freeze({ min: 3, max: 30, integerOnly: true }),
+    resolutions: Object.freeze(['720p', '1080p']),
+    aspectRatios: Object.freeze(['9:16', '16:9', '1:1', '21:9', 'auto']),
+    modes: Object.freeze(['reference_to_video']),
+    generateAudio: Object.freeze({ supported: true, currentDefault: true, canDisable: false }),
+    pricingProfile: 'kling40_image_reference_v1',
+    notes: Object.freeze(['Image references only; video, voice, HDR and 4K are not enabled.'])
+  }),
+
   [KLING45_MODEL]: Object.freeze({
     id: KLING45_MODEL,
     displayName: 'Kling 4.5 Preview',
