@@ -200,3 +200,18 @@ test('Kling 4.0 reference shares WaveSpeed status replay and the single terminal
   await fail.poll();
   assert.equal(fail.rpcCalls.filter(c => c.name === 'refund_generation_task_atomic').length, 1);
 });
+
+test('Kling 4.0 text shares WaveSpeed status replay and the single terminal refund', async () => {
+  const taskOverrides = {
+    model: 'kwaivgi/kling-v4.0/text-to-video', mode: 'text_to_video', credit_cost: 100,
+    settings: { watermark_required: false },
+  };
+  const done = setup({ taskOverrides, provider: () => ({ status: 200, body: { data: { status: 'completed', outputs: [OUT] } } }) });
+  assert.equal((await done.poll()).body.done, true);
+  assert.equal((await done.poll()).body.done, true);
+  assert.equal(done.uploads.length, 1);
+  const fail = setup({ taskOverrides, provider: () => ({ status: 200, body: { data: { status: 'failed' } } }) });
+  assert.equal((await fail.poll()).body.refunded, true);
+  await fail.poll();
+  assert.equal(fail.rpcCalls.filter(c => c.name === 'refund_generation_task_atomic').length, 1);
+});

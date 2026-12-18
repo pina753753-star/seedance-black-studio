@@ -701,3 +701,107 @@ test('Kling 4.0 is on only in the intended production release without an explici
     assert.equal(res.res.body.kling40Reference, null);
   }
 });
+
+const k40Text = 'kwaivgi/kling-v4.0/text-to-video';
+const k40TextEnv = { VERCEL_ENV: 'production', VERCEL_GIT_REPO_ID: '1242448862', VERCEL_GIT_COMMIT_REF: 'main' };
+const k40TextStart = (overrides, hooks) => runStart({
+  model: k40Text, mode: 'text_to_video', estimated_credits: 100, generate_audio: true, ...overrides
+}, { hooks: { env: k40TextEnv, ...hooks } });
+
+test('Kling 4.0 text production config is independent and the preview cannot submit', async () => {
+  const on = await k40TextStart({}, { method: 'GET' });
+  assert.deepEqual(JSON.parse(JSON.stringify(on.res.body.kling40Text)), { creditsPerSecond: { '720p': 20, '1080p': 30 }, viewOnly: false });
+  assert.equal(on.res.body.kling40Reference.viewOnly, false);
+  for (const env of [
+    { ...k40TextEnv, KLING40_TEXT_ENABLED: 'false' },
+    { ...k40TextEnv, WAVESPEED_API_KEY: '' },
+    { ...k40TextEnv, VERCEL_GIT_REPO_ID: 'other' },
+    { ...k40TextEnv, VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'codex/kling40-text' }
+  ]) {
+    const result = await k40TextStart({}, { env });
+    assert.equal(result.res.body.error, 'kling40_text_unavailable');
+    noSideEffects(result);
+    const cfg = await k40TextStart({}, { env, method: 'GET' });
+    assert.equal(cfg.res.body.kling40Text?.viewOnly ?? false, env.VERCEL_ENV === 'preview');
+  }
+  const withoutReferences = await k40TextStart({}, { method: 'GET', env: { ...k40TextEnv, KLING40_REFERENCE_ENABLED: 'false' } });
+  assert.equal(withoutReferences.res.body.kling40Reference, null);
+  assert.equal(withoutReferences.res.body.kling40Text.viewOnly, false);
+});
+
+test('Kling 4.0 text checks safety, charges the exact quote and uses the text-only WaveSpeed route', async () => {
+  for (const [duration, resolution, credits] of [[3, '720p', 60], [5, '1080p', 150], [30, '1080p', 900]]) {
+    const result = await k40TextStart({ duration, resolution, estimated_credits: credits });
+    assert.equal(result.res.code, 202, JSON.stringify(result.res.body));
+    assert.equal(result.calls.moderation[0].images.length, 0);
+    assert.ok(result.events.indexOf('moderation') < result.events.indexOf('reserve_generation_task'));
+    assert.equal(deductions(result).length, 1);
+    assert.equal(deductions(result)[0].args.p_credit_cost, credits);
+    assert.deepEqual(result.providerCalls, [{ url: 'https://api.wavespeed.ai/api/v3/' + k40Text, payload: {
+      prompt: 'A calm lake', duration, resolution, aspect_ratio: '16:9', dynamic_range: 'sdr'
+    } }]);
+  }
+  const blocked = await k40TextStart({}, { moderationDecision: { ok: false, status: 503, reason: 'secondary_classifier_unavailable' } });
+  assert.equal(blocked.res.code, 503);
+  assert.equal(blocked.rpcCalls.length, 0);
+  assert.equal(blocked.providerCalls.length, 0);
+  const failed = await k40TextStart({}, { providerReject: true });
+  assert.equal(failed.res.code, 502);
+  assert.equal(failed.res.body.creditRefunded, 100);
+  assert.equal(failed.rpcCalls.filter(c => c.name === 'refund_generation_task_atomic').length, 1);
+});
+
+test('Kling 4.0 text rejects wrong modes, unsupported inputs and stale quotes before side effects', async () => {
+  for (const [body, code] of [
+    [{ mode: 'reference_to_video' }, 'invalid_mode'], [{ mode: 'image_to_video' }, 'invalid_mode'],
+    [{ mode: 'storyboard' }, 'invalid_mode'], [{ aspect_ratio: 'auto' }, 'invalid_aspect_ratio'],
+    [{ resolution: '480p' }, 'invalid_resolution'], [{ resolution: '4k' }, 'invalid_resolution'],
+    [{ duration: 2 }, 'invalid_duration'], [{ duration: 31 }, 'invalid_duration'],
+    [{ first_frame_url: 'one' }, 'kling40_text_unsupported'], [{ reference_urls: [] }, 'kling40_text_unsupported'],
+    [{ reference_video_asset_id: 'one' }, 'kling40_text_unsupported'], [{ reference_audio_paths: ['one'] }, 'kling40_text_unsupported'],
+    [{ ui_origin: 'storyboard' }, 'kling40_text_unsupported'], [{ dynamic_range: 'hdr' }, 'kling40_text_unsupported'],
+    [{ generate_audio: false }, 'kling40_text_unsupported'],
+    [{ estimated_credits: undefined }, 'invalid_estimated_credits'],
+    [{ estimated_credits: 99 }, 'credit_cost_changed'], [{ estimated_credits: 101 }, 'credit_cost_changed']
+  ]) {
+    const result = await k40TextStart(body);
+    assert.equal(result.res.body.error, code, JSON.stringify(body));
+    noSideEffects(result);
+  }
+  const unsubscribed = await k40TextStart({ resolution: '1080p', estimated_credits: 150 }, { access: { hasActiveSubscription: false } });
+  assert.equal(unsubscribed.res.body.error, 'resolution_subscription_required');
+  noSideEffects(unsubscribed);
+});
+
+test('Kling 4.0 text option does not replace 4.5 and uses server quotes in both client paths', async () => {
+  const html = fs.readFileSync(path.resolve(__dirname, '../generate-prod.html'), 'utf8');
+  const shared = fs.readFileSync(path.resolve(__dirname, '../flowvid-open-inline.js'), 'utf8');
+  const options = [];
+  const select = { options, value: '', append: o => options.push(o) };
+  const context = { window: {}, $: id => id==='model'?select:null, mode:'text_to_video', sbLocked:false,
+    syncComboWarning() {}, updateCreditUi() {}, document: { createElement() { return { remove() { options.splice(options.indexOf(this),1); } }; } },
+    fetch: async () => ({ ok: true, json: async () => ({ kling45: { creditsPerSecond: { '480p':15, '1080p':35 } },
+      kling40Reference: { creditsPerSecond: { '720p':20, '1080p':30 } }, kling40Text: { creditsPerSecond: { '720p':20, '1080p':30 }, viewOnly:true } }) }) };
+  vm.createContext(context);
+  vm.runInContext(html.slice(html.indexOf('const KLING45_MODEL='), html.indexOf('const SEEDANCE_25_TURBO_MODEL=')) +
+    shared.slice(shared.indexOf('  function computeCredits('), shared.indexOf('  function calculateCredits()')), context);
+  assert.equal(context.window.flowvidKling40TextCredits(5,'720p'),null);
+  await vm.runInContext('loadKling45Preview()',context);
+  const sync = () => vm.runInContext('syncKling45ModelOption(); syncKling40ReferenceOption(); syncKling40TextOption();',context);
+  for (const [mode, ids] of [
+    ['text_to_video', ['kwaivgi/kling-v4.5-preview', k40Text]], ['image_to_video', ['kwaivgi/kling-v4.5-preview']],
+    ['reference_to_video', [k40]], ['storyboard', []], ['dance', []]
+  ]) {
+    context.mode=mode;sync();
+    assert.deepEqual(options.map(o=>o.value),ids);
+  }
+  context.mode='text_to_video';sync();select.value=k40Text;context.sbLocked=true;sync();
+  assert.equal(select.value,'bytedance/seedance-2.0');
+  assert.equal(options.length,0);
+  for (const duration of [3,5,30]) for (const resolution of ['720p','1080p']) {
+    const expected = calculateVideoCreditCost({ model:k40Text,mode:'text_to_video',duration,resolution });
+    assert.equal(context.window.flowvidKling40TextCredits(duration,resolution),expected);
+    assert.equal(context.window.flowvidComputeCredits({model:k40Text,mode:'text_to_video',duration,resolution}),expected);
+  }
+  assert.equal(context.window.flowvidKling40TextCredits(5,'4k'),null);
+});
