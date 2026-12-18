@@ -8,7 +8,7 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'generate-prod.html'), 'utf8');
 const helperStart = source.indexOf('function clearAcceptedGenerationInputs(');
-const helperEnd = source.indexOf('function roundUpToFive(', helperStart);
+const helperEnd = source.indexOf('const KLING45_MODEL=', helperStart);
 const helperSource = source.slice(helperStart, helperEnd);
 
 function createHarness({ mode, prompt, draft, imgAsset = null, assets = [], sbLocked = false, storyboardImageUrl = '' }) {
@@ -28,6 +28,7 @@ function createHarness({ mode, prompt, draft, imgAsset = null, assets = [], sbLo
   vm.runInContext(`
     const DRAFT_KEY='flowvidGenerateDraft';
     let mode=initialMode;
+    const REFERENCE_AUDIO_UI_ENABLED=false, LEGACY_REFERENCE_DANCE_ENABLED=false;
     let imgAsset=initialImgAsset;
     let assets=initialAssets;
     let sbLocked=initialSbLocked;
