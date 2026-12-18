@@ -32,6 +32,9 @@ const { KLING45_MODEL, KLING45_ENDPOINTS, KLING45_CREDITS_PER_SECOND, kling45Ena
 const { KLING40_REFERENCE_MODEL, KLING40_REFERENCE_ENDPOINTS, KLING40_REFERENCE_RATES,
   kling40ReferencePreview, kling40ReferenceEnabled, validateKling40ReferenceImages, buildKling40ReferencePayload } = require('./kling40-reference');
 
+const { KLING40_TEXT_MODEL, KLING40_TEXT_ENDPOINTS, KLING40_TEXT_RATES,
+  kling40TextPreview, kling40TextEnabled, validateKling40TextInput, buildKling40TextPayload } = require('./kling40-text');
+
 const OPENROUTER_VIDEO_ENDPOINT = 'https://openrouter.ai/api/v1/videos';
 const WAVESPEED_API_BASE = 'https://api.wavespeed.ai/api/v3';
 const SEEDANCE_25_TURBO_MODEL = 'bytedance/seedance-2.5';
@@ -41,6 +44,7 @@ const REFERENCE_DANCE_START_MARGIN_MS = (REFERENCE_DANCE_SIGNED_URL_TTL_SECONDS 
 const SEEDANCE_25_MODELS = new Set([SEEDANCE_25_TURBO_MODEL, SEEDANCE_25_STANDARD_MODEL]);
 const MAX_ESTIMATED_CREDITS = 100000;
 const WAVESPEED_MODELS = Object.freeze({
+  [KLING40_TEXT_MODEL]: KLING40_TEXT_ENDPOINTS,
   [KLING40_REFERENCE_MODEL]: KLING40_REFERENCE_ENDPOINTS,
   [KLING45_MODEL]: KLING45_ENDPOINTS,
   [SEEDANCE_25_TURBO_MODEL]: Object.freeze({
@@ -410,6 +414,8 @@ return async function handler(req, res) {
       model: DEFAULT_MODEL,
       kling45: (kling45Enabled(process.env) || kling45UiPreview(process.env))
         ? { creditsPerSecond: KLING45_CREDITS_PER_SECOND, viewOnly: kling45UiPreview(process.env) } : null,
+      kling40Text: (kling40TextEnabled(process.env) || kling40TextPreview(process.env))
+        ? { creditsPerSecond: KLING40_TEXT_RATES, viewOnly: kling40TextPreview(process.env) } : null,
       kling40Reference: (kling40ReferenceEnabled(process.env) || kling40ReferencePreview(process.env))
         ? { creditsPerSecond: KLING40_REFERENCE_RATES, viewOnly: kling40ReferencePreview(process.env) } : null,
       note: 'POST only. Authorization: Bearer <supabase-jwt> required.',
@@ -464,6 +470,15 @@ return async function handler(req, res) {
     const { resolution, aspectRatio, duration, mode, model } = options;
     const isKling45 = model === KLING45_MODEL;
     const isKling40Reference = model === KLING40_REFERENCE_MODEL;
+    const isKling40Text = model === KLING40_TEXT_MODEL;
+    const isKling40 = isKling40Reference || isKling40Text;
+    if (isKling40Text) {
+      if (!kling40TextEnabled(process.env)) {
+        return res.status(503).json({ ok: false, error: 'kling40_text_unavailable', message: 'Kling 4.0のテキスト生成は現在利用できません。' });
+      }
+      const checked = validateKling40TextInput(body);
+      if (!checked.ok) return res.status(400).json(checked);
+    }
     let kling40Images = [];
     if (isKling40Reference) {
       if (!kling40ReferenceEnabled(process.env)) {
@@ -514,7 +529,7 @@ return async function handler(req, res) {
       }
       confirmedCredits = raw;
     }
-    if ((isKling45 || isKling40Reference) && confirmedCredits === null) {
+    if ((isKling45 || isKling40) && confirmedCredits === null) {
       return res.status(400).json({ ok: false, error: 'invalid_estimated_credits', message: '表示クレジットを確認してから、もう一度お試しください。' });
     }
     const uiOrigin = body.ui_origin === 'storyboard' && mode === 'reference_to_video' ? 'storyboard' : '';
@@ -540,7 +555,7 @@ return async function handler(req, res) {
     let klingOrientation = 'image';
     let generationPlan = 'free';
     let generationAccess;
-    if (isKling45 || isKling40Reference) {
+    if (isKling45 || isKling40) {
       const entitlement = await getSeedance25Entitlement(db, user.id);
       if (!entitlement.ok) return res.status(503).json({ ok: false, error: 'plan_check_unavailable' });
       if (!entitlement.allowed) return res.status(403).json({ ok: false, error: isKling45 ? 'kling45_credits_required' : 'kling40_credits_required', message: 'Klingの利用には使用可能なクレジットが必要です。' });
@@ -712,7 +727,7 @@ return async function handler(req, res) {
     // from the request alone) is exempt: its on-screen estimate ignores the
     // inspected source video, so it cannot be compared yet.
     if (confirmedCredits !== null && (!referenceDance || isKlingDance)
-        && (creditCost > confirmedCredits || (isKling40Reference && creditCost !== confirmedCredits))) {
+        && (creditCost > confirmedCredits || (isKling40 && creditCost !== confirmedCredits))) {
       return res.status(409).json({
         ok: false,
         error: 'credit_cost_changed',
@@ -1052,7 +1067,9 @@ return async function handler(req, res) {
     // 2.5 variants use WaveSpeed's request shape, but their endpoint IDs remain
     // separate so standard and Turbo can never be substituted implicitly.
     const payload = provider === 'wavespeed'
-      ? isKling40Reference
+      ? isKling40Text
+        ? buildKling40TextPayload({ prompt, duration, resolution, aspectRatio })
+      : isKling40Reference
         ? buildKling40ReferencePayload({ prompt, images: kling40Images, duration, resolution, aspectRatio })
       : isKling45
         ? buildKling45Payload({ prompt: providerPrompt, duration, resolution, mode, aspectRatio, firstFrameUrl: kling45FirstFrame })

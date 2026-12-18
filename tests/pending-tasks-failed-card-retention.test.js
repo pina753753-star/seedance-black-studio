@@ -215,9 +215,12 @@ test('8. loadPendingTasks(): STALE_MS/MAX_AGE_MSしきい値は無変更', () =>
   assert.match(loadPendingTasks, /const STALE_MS=30\*60\*1000;const MAX_AGE_MS=24\*60\*60\*1000;/);
 });
 
-test('a long Kling 4.5 job reopens once and completes under the original task ID', async () => {
+const kling45 = 'kwaivgi/kling-v4.5-preview';
+const kling40Text = 'kwaivgi/kling-v4.0/text-to-video';
+const kling40Reference = 'kwaivgi/kling-v4.0/reference-to-video';
+for (const model of [kling45, kling40Text, kling40Reference]) test(
+  `a long ${model} job reopens once and completes under the original task ID`, async () => {
   const vm = require('node:vm');
-  const model = 'kwaivgi/kling-v4.5-preview';
   const now = Date.parse('2026-12-17T07:00:00Z');
   const added = new Set(), timers = new Map(), requests = [], completed = [], failures = [];
   let number = 0, phase = 'done';
@@ -233,7 +236,8 @@ test('a long Kling 4.5 job reopens once and completes under the original task ID
     querySelector: () => added.size ? {} : null,
   };
   const context = vm.createContext({
-    KLING45_MODEL: model, _activePtId: null, mode: 'image_to_video',
+    KLING45_MODEL: kling45, KLING40_TEXT_MODEL: kling40Text, KLING40_REFERENCE_MODEL: kling40Reference,
+    _activePtId: null, mode: model===kling45?'image_to_video':model===kling40Text?'text_to_video':'reference_to_video',
     Date: class extends Date { static now() { return now; } },
     document: { querySelector: selector => added.has(selector.split('"')[1]) ? {} : null },
     $: id => id === 'pendingList' ? list : { style: {} },

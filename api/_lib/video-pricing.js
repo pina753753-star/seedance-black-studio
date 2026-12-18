@@ -5,6 +5,7 @@ const { referenceDanceCredits } = require('./reference-dance.js');
 
 const { KLING45_MODEL, kling45Credits } = require('./kling45-preview');
 
+const { KLING40_TEXT_MODEL, kling40TextCredits } = require('./kling40-text');
 const { KLING40_REFERENCE_MODEL, kling40ReferenceCredits } = require('./kling40-reference');
 
 const MIN_CREDITS = 50;
@@ -78,6 +79,7 @@ function calculateVideoCreditCost(input) {
     throw error;
   }
 
+  if (modelId === KLING40_TEXT_MODEL) return kling40TextCredits(duration, resolution);
   if (modelId === KLING40_REFERENCE_MODEL) return kling40ReferenceCredits(duration, resolution);
   if (modelId === KLING45_MODEL) return kling45Credits(duration, resolution);
   const model = getVideoModel(modelId);
