@@ -5,6 +5,7 @@ const { resolveModerationDecision } = require('./moderation-decision.js');
 const { requireConfirmedAuth } = require('./confirmed-auth.js');
 const { checkGenerationControl, REFUND_UNCONFIRMED_MESSAGE } = require('./generation-control.js');
 const { calculateVideoCreditCost } = require('./video-pricing.js');
+const { SEEDANCE_26_MODEL, canQuoteSeedance26, canStartSeedance26, prepareSeedance26Start, resolveSeedance26StartPrice } = require('./seedance26-start-policy');
 const { DEFAULT_MODEL, validateVideoGenerationOptions } = require('./video-model-validation.js');
 const { buildProviderPrompt } = require('./video-provider-prompt.js');
 const {
@@ -182,9 +183,11 @@ function serviceClient() {
 // Deducts the balance and writes all per-pool charge ledger rows in one DB
 // transaction. The task row and balance row are locked by the RPC, and a retry
 // for the same task returns the existing charge instead of deducting twice.
-async function checkAndDeduct(db, userId, creditCost, taskId, standardSubscriptionAccess = false, freeCreditAccess = false) {
+async function checkAndDeduct(db, userId, creditCost, taskId, standardSubscriptionAccess = false, freeCreditAccess = false, seedance26PaidOnly = false) {
   try {
-    const { data, error } = await db.rpc(freeCreditAccess
+    const { data, error } = await db.rpc(seedance26PaidOnly
+      ? 'deduct_seedance26_paid_generation_credits_atomic'
+      : freeCreditAccess
       ? 'deduct_free_generation_credits_atomic'
       : standardSubscriptionAccess
       ? 'deduct_standard_generation_credits_atomic'
@@ -418,6 +421,7 @@ return async function handler(req, res) {
         ? { creditsPerSecond: KLING40_TEXT_RATES, viewOnly: kling40TextPreview(process.env) } : null,
       kling40Reference: (kling40ReferenceEnabled(process.env) || kling40ReferencePreview(process.env))
         ? { creditsPerSecond: KLING40_REFERENCE_RATES, viewOnly: kling40ReferencePreview(process.env) } : null,
+      seedance26: canQuoteSeedance26(process.env) ? {visible:true} : null,
       note: 'POST only. Authorization: Bearer <supabase-jwt> required.',
       requiredEnv: 'OPENROUTER_API_KEY and WAVESPEED_API_KEY for Seedance 2.5 standard/Turbo'
     });
@@ -449,16 +453,29 @@ return async function handler(req, res) {
 
   try {
     const body = jsonBody(req);
+    const isSeedance26 = body.model === SEEDANCE_26_MODEL;
+    let seedance26 = null;
+    if (isSeedance26) {
+      if (!canStartSeedance26(process.env, user.id)) {
+        return res.status(503).json({ok:false,error:'seedance26_unavailable',message:'Seedance 2.6は現在利用できません。'});
+      }
+      seedance26 = prepareSeedance26Start(body,{userId:user.id,env:process.env});
+      if (!seedance26.ok) return res.status(400).json(seedance26);
+    }
     // The motion (Kling) method takes no user prompt: the server uses its own fixed texts and
     // ignores body.prompt entirely. Every other method still requires a prompt.
     const klingRequested = String(body.dance_method || '').trim() === klingDance.KLING_DANCE_METHOD;
-    const prompt = klingRequested ? klingDance.KLING_DANCE_TASK_PROMPT : String(body.prompt || '').trim();
+    const prompt = seedance26 ? seedance26.payload.prompt : klingRequested ? klingDance.KLING_DANCE_TASK_PROMPT : String(body.prompt || '').trim();
     if (!prompt) return res.status(400).json({ ok: false, error: 'prompt is required' });
 
     // Model capabilities are validated before moderation, DB writes, credit
     // deductions, and the OpenRouter request. Missing fields retain the existing
     // Seedance 2.0 defaults for backward compatibility.
-    const options = validateVideoGenerationOptions({
+    const options = seedance26 ? {
+      ok:true, model:SEEDANCE_26_MODEL, mode:seedance26.input.mode,
+      resolution:seedance26.payload.resolution, duration:seedance26.payload.duration,
+      aspectRatio:seedance26.payload.aspect_ratio || 'auto'
+    } : validateVideoGenerationOptions({
       model: body.model,
       referenceDanceRequested: Boolean(String(body.reference_video_asset_id || '').trim()),
       mode: body.mode,
@@ -529,7 +546,7 @@ return async function handler(req, res) {
       }
       confirmedCredits = raw;
     }
-    if ((isKling45 || isKling40) && confirmedCredits === null) {
+    if ((isKling45 || isKling40 || isSeedance26) && confirmedCredits === null) {
       return res.status(400).json({ ok: false, error: 'invalid_estimated_credits', message: '表示クレジットを確認してから、もう一度お試しください。' });
     }
     const uiOrigin = body.ui_origin === 'storyboard' && mode === 'reference_to_video' ? 'storyboard' : '';
@@ -555,6 +572,11 @@ return async function handler(req, res) {
     let klingOrientation = 'image';
     let generationPlan = 'free';
     let generationAccess;
+    if (isSeedance26) {
+      generationAccess = await getSeedance25Entitlement(db, user.id);
+      if (generationAccess.ok && (!generationAccess.allowed || generationAccess.freeCreditAccess === true)) return res.status(403).json({ok:false,error:'seedance26_credits_required',message:'Seedance 2.6は、有効なサブスクまたは確認済みの購入クレジットで利用できます。'});
+      generationPlan = generationAccess.plan;
+    }
     if (isKling45 || isKling40) {
       const entitlement = await getSeedance25Entitlement(db, user.id);
       if (!entitlement.ok) return res.status(503).json({ ok: false, error: 'plan_check_unavailable' });
@@ -600,8 +622,8 @@ return async function handler(req, res) {
     if (!generationAccess.ok) return res.status(503).json({ ok: false, error: 'plan_check_unavailable' });
     if (generationAccess.accountStatus && generationAccess.accountStatus !== 'active') return res.status(403).json({ ok: false, error: 'account_restricted' });
     // New requests only: never rewrite existing tasks, output policy or balances.
-    if (resolution === '1080p' && generationAccess.hasActiveSubscription !== true) {
-      return res.status(403).json({ ok: false, error: 'resolution_subscription_required', message: '1080pは有効なサブスク会員限定です。非サブスクでは720p以下を選択してください。' });
+    if ((resolution === '1080p' || (isSeedance26 && resolution === '4k')) && generationAccess.hasActiveSubscription !== true) {
+      return res.status(403).json({ ok: false, error: 'resolution_subscription_required', message: isSeedance26 ? '1080p・4Kは有効なサブスク会員限定です。非サブスクでは720pを選択してください。' : '1080pは有効なサブスク会員限定です。非サブスクでは720p以下を選択してください。' });
     }
     if (referenceDanceAssetId) {
       if (!isReferenceDanceUuid(referenceDanceAssetId)) {
@@ -695,7 +717,7 @@ return async function handler(req, res) {
       }
       referenceDanceSignedUrl = signedVideo.signedUrl;
     }
-    const provider = WAVESPEED_MODELS[model] ? 'wavespeed' : 'openrouter';
+    const provider = (seedance26 || WAVESPEED_MODELS[model]) ? 'wavespeed' : 'openrouter';
     const apiKey = provider === 'wavespeed'
       ? (process.env.WAVESPEED_API_KEY || '')
       : (process.env.OPENROUTER_API_KEY || '');
@@ -708,7 +730,13 @@ return async function handler(req, res) {
 
     // Pass an exact server-built pricing object. Never spread the browser body
     // into the trusted referenceDanceBillableSeconds field.
-    const creditCost = isKlingDance
+    const seedance26Quote = seedance26 ? await resolveSeedance26StartPrice(seedance26, body, process.env) : null;
+    if (seedance26Quote && !seedance26Quote.ok) {
+      return res.status(seedance26Quote.status).json({ok:false,error:seedance26Quote.error,
+        ...(seedance26Quote.credits ? {credits:seedance26Quote.credits} : {}),
+        message:'見積もりを確認できませんでした。もう一度見積もりをしてください。'});
+    }
+    const creditCost = seedance26Quote ? seedance26Quote.credits : isKlingDance
       ? klingDance.klingDanceCredits(klingDanceSeconds)
       : calculateVideoCreditCost({
       mode,
@@ -777,7 +805,8 @@ return async function handler(req, res) {
 
     // Authentication has already succeeded above. Fail closed before any task,
     // credit, or OpenRouter work if moderation blocks or cannot complete.
-    const moderation = await moderateContent(prompt, isKling40Reference ? kling40Images : collectModerationImageUrls(body));
+    const moderation = await moderateContent(prompt, isKling40Reference ? kling40Images : seedance26 ?
+      [seedance26.payload.image,seedance26.payload.last_image,...(seedance26.payload.reference_images || [])].filter(Boolean) : collectModerationImageUrls(body));
     const moderationDecision = await resolveModerationDecision(prompt, moderation);
     if (!moderationDecision.ok) {
       console.error(
@@ -985,7 +1014,7 @@ return async function handler(req, res) {
     }
 
     // Deduct balance + ledger rows in one DB transaction.
-    deduction = await checkAndDeduct(db, user.id, creditCost, taskId, generationAccess.standardSubscriptionAccess === true, generationAccess.freeCreditAccess === true);
+    deduction = await checkAndDeduct(db, user.id, creditCost, taskId, generationAccess.standardSubscriptionAccess === true, generationAccess.freeCreditAccess === true, isSeedance26);
     if (!deduction.ok) {
       console.error('[seedance-start] credit deduction failed:', deduction.error, 'taskId:', taskId);
 
@@ -1066,7 +1095,7 @@ return async function handler(req, res) {
     // Seedance 2.0 keeps the existing OpenRouter request shape. Both Seedance
     // 2.5 variants use WaveSpeed's request shape, but their endpoint IDs remain
     // separate so standard and Turbo can never be substituted implicitly.
-    const payload = provider === 'wavespeed'
+    const payload = seedance26 ? seedance26.payload : provider === 'wavespeed'
       ? isKling40Text
         ? buildKling40TextPayload({ prompt, duration, resolution, aspectRatio })
       : isKling40Reference
@@ -1195,7 +1224,7 @@ return async function handler(req, res) {
       }
     }
 
-    const providerModel = isKlingDance
+    const providerModel = seedance26 ? seedance26.endpoint : isKlingDance
       ? klingDance.KLING_DANCE_PROVIDER_MODEL
       : resolveWaveSpeedModel(model, mode, Boolean(referenceDance));
     const providerEndpoint = provider === 'wavespeed'
