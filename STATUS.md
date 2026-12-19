@@ -978,3 +978,15 @@ Supabase本番プロジェクト(`jflpjsdjmlkmkqfahxwy`, ap-northeast-1, ACTIVE_
 - iPhoneで使う本人確認、接続許可、ChatGPTへ戻る画面をPinaの配色・大きめの操作ボタンで統一。許可画面で対象アカウント、許可範囲、接続時はクレジット消費なしと明示。戻る画面では「許可保存」と「接続完了」を混同せず、ChatGPTで残高を聞いて確認する方法を表示。キャンセル・期限切れも別表示。
 - 経路は従来の本人確認 → 同意 → 既存の同じタブの戻りリンク → ChatGPT。権限・リダイレクト検証・CSRF・既存接続・課金・生成条件は変更なし。画面の共通CSSのみ同一オリジンから読み込む。
 - 12/18の再接続後、現行本番プラグインの残高取得とSeedance 2.5・720p・4秒の135cr見積もりまで実確認。生成開始・承認はしていない。画面変更は41件のテストとビルドで確認。差分の公開と実機での同意画面再確認はこれから。
+
+## 2026-12-19 — Seedance 2.6 通常生成3モードの検証用プレビュー
+
+- テキスト・開始／終了画像・静止画リファレンスに720p、1080p、4K。1080p・4Kは既存の有効サブスク条件。開始画像の縦横比に合わせるモードでは比率を上書きしない。2.5、Kling、ダンス、既存の課金単価は変更なし。
+- WaveSpeed契約アカウントの事前見積もりのUSD定価を使用。計算レート180円/USD、20%の変動費余裕、20円の固定余裕、手取り2.40円/クレジット、5クレジット切り上げ。公開定価での例は動画参照なし5秒で180/440/695cr（720p/1080p/4K）。割引に依存しない。表示と照合が合わなければ処理・消費を開始しない。
+- 変更はフラグ既定オフの検証用。本番更新・有料生成なし。開始処理は有料クレジット専用のDB関数に依存。この差分にはDBへの変更を含めず、DB実行テストと実アカウントの見積もり、ブラウザでのプレビュー確認を経るまでオンにしない。動画・音声参照および編集・延長・モーション・アバターは別の承認済み入稿・時間計算・課金・履歴を検証してから接続する。
+- 実際の開始APIを含むモック18件と料金テスト、ブラウザ試験スクリプトを用意。ブラウザでのプレビューは未確認。DBスキーマ読み取りで4Kと開始画像比率autoの保存互換性は確認済み。
+
+### 2026-12-20 Seedance 2.6 paid access correction (preview)
+- Free credits no longer hide an eligible purchase in the 2.6 quote or start flow; other models retain the default free-credit path.
+- Local checks: 21 Node tests passed. An isolated PostgreSQL test database ran the candidate debit SQL with the existing purchase and refund function definitions: 8 tests passed, including exact-pool and once-only refund.
+- Live state: production is unchanged. Keep 2.6 disabled until authenticated WaveSpeed pricing and protected Preview checks pass. No real generation, debit, or migration applied.

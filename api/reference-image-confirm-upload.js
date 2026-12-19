@@ -1,3 +1,4 @@
+const { seedance26OwnerPrefix } = require('./_lib/seedance26-owned-images');
 const { createClient } = require('@supabase/supabase-js');
 const { requireConfirmedAuth } = require('./_lib/confirmed-auth.js');
 const { moderateContent } = require('./_lib/openai-moderation.js');
@@ -176,7 +177,8 @@ module.exports = async function handler(req, res) {
     }
 
     const filename = path.split('/').pop() || `reference-${Date.now()}.jpg`;
-    const targetPath = `seedance/${Date.now()}-${Math.random().toString(36).slice(2)}-${filename}`;
+    const targetPrefix = body.model === 'bytedance/seedance-2.6' ? seedance26OwnerPrefix(auth.user.id) : 'seedance/';
+    const targetPath = `${targetPrefix}${Date.now()}-${Math.random().toString(36).slice(2)}-${filename}`;
 
     const { error: uploadError } = await supabase.storage
       .from(bucket)
