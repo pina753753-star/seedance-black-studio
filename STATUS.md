@@ -985,3 +985,8 @@ Supabase本番プロジェクト(`jflpjsdjmlkmkqfahxwy`, ap-northeast-1, ACTIVE_
 - WaveSpeed契約アカウントの事前見積もりのUSD定価を使用。計算レート180円/USD、20%の変動費余裕、20円の固定余裕、手取り2.40円/クレジット、5クレジット切り上げ。公開定価での例は動画参照なし5秒で180/440/695cr（720p/1080p/4K）。割引に依存しない。表示と照合が合わなければ処理・消費を開始しない。
 - 変更はフラグ既定オフの検証用。本番更新・有料生成なし。開始処理は有料クレジット専用のDB関数に依存。この差分にはDBへの変更を含めず、DB実行テストと実アカウントの見積もり、ブラウザでのプレビュー確認を経るまでオンにしない。動画・音声参照および編集・延長・モーション・アバターは別の承認済み入稿・時間計算・課金・履歴を検証してから接続する。
 - 実際の開始APIを含むモック18件と料金テスト、ブラウザ試験スクリプトを用意。ブラウザでのプレビューは未確認。DBスキーマ読み取りで4Kと開始画像比率autoの保存互換性は確認済み。
+
+### 2026-12-20 Seedance 2.6 paid access correction (preview)
+- Free credits no longer hide an eligible purchase in the 2.6 quote or start flow; other models retain the default free-credit path.
+- Local checks: 21 Node tests passed. An isolated PostgreSQL test database ran the candidate debit SQL with the existing purchase and refund function definitions: 8 tests passed, including exact-pool and once-only refund.
+- Live state: production is unchanged. Keep 2.6 disabled until authenticated WaveSpeed pricing and protected Preview checks pass. No real generation, debit, or migration applied.

@@ -29,7 +29,7 @@ function createHandler({
     if (!request.ok || Object.hasOwn(body,'estimated_credits') || Object.hasOwn(body,'seedance26_quote_fingerprint'))
       return res.status(400).json({ok:false,error:request.error || 'invalid_input'});
     if (env.VERCEL_ENV === 'production') {
-      const access=await require('./_lib/video-plan-entitlements').getSeedance25Entitlement(auth.supabase,auth.user.id);
+      const access=await require('./_lib/video-plan-entitlements').getSeedance25Entitlement(auth.supabase,auth.user.id,{paidOnly:true});
       if (!access.ok) return res.status(503).json({ok:false,error:'plan_check_unavailable'});
       if (!access.allowed||access.freeCreditAccess===true||request.payload.resolution!=='720p'&&!access.hasActiveSubscription) return res.status(403).json({ok:false,error:'seedance26_credits_required'});
     }

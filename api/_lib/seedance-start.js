@@ -573,7 +573,7 @@ return async function handler(req, res) {
     let generationPlan = 'free';
     let generationAccess;
     if (isSeedance26) {
-      generationAccess = await getSeedance25Entitlement(db, user.id);
+      generationAccess = await getSeedance25Entitlement(db, user.id, { paidOnly: true });
       if (generationAccess.ok && (!generationAccess.allowed || generationAccess.freeCreditAccess === true)) return res.status(403).json({ok:false,error:'seedance26_credits_required',message:'Seedance 2.6は、有効なサブスクまたは確認済みの購入クレジットで利用できます。'});
       generationPlan = generationAccess.plan;
     }
