@@ -990,3 +990,8 @@ Supabase本番プロジェクト(`jflpjsdjmlkmkqfahxwy`, ap-northeast-1, ACTIVE_
 ## 2026-12-24 — 接続修正の実検証と公式アイコン
 - PR #322/main 36fcd958 本番デプロイ成功。iPhoneの接続許可保存画面を確認し、実プラグイン経由の残高取得も成功（生成なし）。GitHub ActionsのOIDC認証、Vercel本番inspect、ログ照会も実行成功。
 - 本人確認・同意・完了/キャンセル/期限切れのヘッダーとfaviconを既存の公式 `assets/brand/pina-icon-v2-favicon.png` に統一。表示用HTML/CSSのみ。CSPは同一オリジン画像だけ許可し、セッション、Origin、CSRF、grant、戻り先、モデル・決済は変更なし。21件のローカル表示・認証モック検証成功。ChatGPT側アプリ掲載アイコンとは別。プレビュー/本番画面確認を行う。
+
+
+## 2026-12-24 — MCPサーバーの公式アイコン情報
+- ChatGPTの本物の個人クラウドプラグインは1.0.2へ更新し、説明と依頼例3件は反映。公式PNGをmanifest logo/composerIconに指定してもChatGPTが既存アプリの地球マークを優先。テスト版は別アプリで未変更。
+- MCP標準Implementation.iconsに公開・同一オリジンの256x256公式PNGを追加。既存プラグインから取得・目視確認した画像をそのまま使用。認証・grant・スコープ・ツール名/実行・料金は変更なし。SDK 2.4.0の実ClientとHTTPでmetadata、認証拒否、ツール一覧5件をテスト成功。ChatGPT側がこの情報を既存アイコンへ反映するかは未確認。プレビュー→本番→既存アプリのRefresh toolsで確認する。実生成なし。
