@@ -978,3 +978,10 @@ Supabase本番プロジェクト(`jflpjsdjmlkmkqfahxwy`, ap-northeast-1, ACTIVE_
 - iPhoneで使う本人確認、接続許可、ChatGPTへ戻る画面をPinaの配色・大きめの操作ボタンで統一。許可画面で対象アカウント、許可範囲、接続時はクレジット消費なしと明示。戻る画面では「許可保存」と「接続完了」を混同せず、ChatGPTで残高を聞いて確認する方法を表示。キャンセル・期限切れも別表示。
 - 経路は従来の本人確認 → 同意 → 既存の同じタブの戻りリンク → ChatGPT。権限・リダイレクト検証・CSRF・既存接続・課金・生成条件は変更なし。画面の共通CSSのみ同一オリジンから読み込む。
 - 12/18の再接続後、現行本番プラグインの残高取得とSeedance 2.5・720p・4秒の135cr見積もりまで実確認。生成開始・承認はしていない。画面変更は41件のテストとビルドで確認。差分の公開と実機での同意画面再確認はこれから。
+
+
+## 2026-12-24 — Pina Studio ChatGPT接続の403修正候補とVercel OIDC自動認証
+
+- 本番12/23 14:46 JSTのリクエストログで本人確認204、同意画面GET200の後に同意POST403を確認。Firewall Allowed、/api/mcpを実行。リクエスト実際のOriginは未確認だが、native form POSTのno-referrerと厳密なOriginチェックの不整合が最有力。許可画面のHTTPヘッダーとHTML metaのみstrict-originに変更し、パス・クエリを送らない。Origin、CSRF、アカウント、client/resource/scopes、CSPを緩めない。完了・期限切れページはno-referrerのまま。固定診断カテゴリー3件を追加（ヘッダー値やトークンは記録しない）。
+- 既存の本人確認→同意→grant保存→同一タブの戻りリンクを維持。14件のモックテスト成功。実ブラウザ/OAuth登録先での完了・残高取得は未確認。動画生成・課金・DB・モデル設定変更なし。
+- Vercel側にmainのpina-vercel-ops.yml限定、10分、flowvid-studio、inspect/logsの読み取り専用OIDCポリシーを設定済み。GitHub ActionsはmainでのみOIDC交換し、既存Gitデプロイを置き換えない。CLI版と認証Action SHAを固定、ログは固定分類数だけ。Personal 2FA、環境変数、決済変更なし。実OIDC交換・実接続はマージ後の実行で検証する。Preview成功を確認してからmainを更新する。

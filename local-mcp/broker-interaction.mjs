@@ -1,5 +1,5 @@
 import {errors} from 'oidc-provider';
-import {connectionPageCsp,renderConnectionConsent,renderConnectionReturn,renderConnectionExpired} from './connection-pages.mjs';
+import {connectionPageCsp,consentReferrerPolicy,renderConnectionConsent,renderConnectionReturn,renderConnectionExpired} from './connection-pages.mjs';
 // Vercel Node helpers may consume the IncomingMessage before invoking us.
 // Match the provider's parsed-body fallback, but reject duplicates/non-scalars
 // rather than flattening them. All normal CSRF and Origin checks still apply.
@@ -71,10 +71,12 @@ export function createBrokerInteraction({provider,origin,clientId,resource,verif
    if(d.params.client_id!==clientId||d.params.resource!==resource||d.session?.accountId&&d.session.accountId!==user.userId)return reject();
    const binding={interactionId:d.uid,userId:user.userId};
    if(req.method==='GET'){
-    const csrf=await issueCsrf(binding,user);res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':connectionPageCsp});
+    const csrf=await issueCsrf(binding,user);res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':consentReferrerPolicy,'Content-Security-Policy':connectionPageCsp});
     res.end(renderConnectionConsent({account:user.email||user.userId,interactionId:d.uid,csrf}));return;
    }
-   if(req.method!=='POST'||req.headers.origin!==origin||!String(req.headers['content-type']||'').startsWith('application/x-www-form-urlencoded'))return reject();
+   if(req.method!=='POST')return reject();
+   if(req.headers.origin!==origin){report(req.headers.origin==='null'?'consent_origin_null':req.headers.origin==null?'consent_origin_missing':'consent_origin_mismatch');return reject();}
+   if(!String(req.headers['content-type']||'').startsWith('application/x-www-form-urlencoded'))return reject();
    stage='body';
    const fields=await consentFields(req);
    stage='csrf';
