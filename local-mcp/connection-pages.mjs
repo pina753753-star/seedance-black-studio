@@ -4,14 +4,14 @@ const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({
 
 // Native POST forms need a non-null Origin. strict-origin exposes only the origin, never the interaction path.
 export const consentReferrerPolicy = "strict-origin";
-export const connectionPageCsp = "default-src 'none'; form-action 'self'; frame-ancestors 'none'; style-src 'self'; base-uri 'none'";
+export const connectionPageCsp = "default-src 'none'; form-action 'self'; frame-ancestors 'none'; style-src 'self'; base-uri 'none'; img-src 'self'";
 
 function page({ title, step = 0, content, referrerPolicy = "no-referrer" }) {
   const steps = ['1. 本人確認', '2. 接続を許可', '3. ChatGPTへ戻る'];
   return `<!doctype html>
 <html lang="ja">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="${escapeHtml(referrerPolicy)}"><title>${escapeHtml(title)} | Pina Studio</title><link rel="stylesheet" href="/assets/mcp-connect.css"></head>
-<body><main class="connect-shell"><div class="connect-brand"><span class="connect-logo" aria-hidden="true">✦</span><div class="connect-brand-name">Pina Studio<small>ChatGPT連携</small></div></div>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="${escapeHtml(referrerPolicy)}"><title>${escapeHtml(title)} | Pina Studio</title><link rel="icon" type="image/png" href="/assets/brand/pina-icon-v2-favicon.png"><link rel="stylesheet" href="/assets/mcp-connect.css"></head>
+<body><main class="connect-shell"><div class="connect-brand"><img class="connect-logo" src="/assets/brand/pina-icon-v2-favicon.png" alt="" width="38" height="38"><div class="connect-brand-name">Pina Studio<small>ChatGPT連携</small></div></div>
 <section class="connect-card" aria-labelledby="connection-title">
 <ol class="connect-steps" aria-label="接続の手順">${steps.map((label, index) => `<li${index + 1 === step ? ' aria-current="step"' : ''}>${label}</li>`).join('')}</ol>
 ${content}

@@ -75,3 +75,13 @@ test('identity page preserves existing navigation hooks and local CSS is bundled
   assert.match(read('assets/mcp-connect.css'), /min-height:48px/);
   assert.match(read('package.json'), /cp -R assets public\/assets/);
 });
+
+
+test('all connection steps use the official local icon and permit only same-origin images', async () => {
+ const {renderConnectionConsent,renderConnectionReturn,renderConnectionExpired,connectionPageCsp}=await views;
+ const htmls=[read('mcp-session.html'),renderConnectionConsent({account:'test@example.test',interactionId:'demo',csrf:'demo'}),renderConnectionReturn({resumePath:'/mcp/oauth/auth/demo'}),renderConnectionReturn({resumePath:'/mcp/oauth/auth/demo',denied:true}),renderConnectionExpired()];
+ for(const html of htmls){assert.ok(html.includes("<img class=\"connect-logo\" src=\"/assets/brand/pina-icon-v2-favicon.png\" alt=\"\" width=\"38\" height=\"38\">"));assert.ok(html.includes("<link rel=\"icon\" type=\"image/png\" href=\"/assets/brand/pina-icon-v2-favicon.png\">"));assert.doesNotMatch(html,/✦/);}
+ assert.equal(connectionPageCsp.split('; ').find(d=>d.startsWith('img-src ')),"img-src 'self'");
+ assert.match(connectionPageCsp,/default-src 'none'; form-action 'self'; frame-ancestors 'none'/);
+ assert.match(read('assets/mcp-connect.css'),/\.connect-logo\{[^}]*object-fit:contain/);
+});

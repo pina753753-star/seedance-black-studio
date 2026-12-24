@@ -985,3 +985,8 @@ Supabase本番プロジェクト(`jflpjsdjmlkmkqfahxwy`, ap-northeast-1, ACTIVE_
 - 本番12/23 14:46 JSTのリクエストログで本人確認204、同意画面GET200の後に同意POST403を確認。Firewall Allowed、/api/mcpを実行。リクエスト実際のOriginは未確認だが、native form POSTのno-referrerと厳密なOriginチェックの不整合が最有力。許可画面のHTTPヘッダーとHTML metaのみstrict-originに変更し、パス・クエリを送らない。Origin、CSRF、アカウント、client/resource/scopes、CSPを緩めない。完了・期限切れページはno-referrerのまま。固定診断カテゴリー3件を追加（ヘッダー値やトークンは記録しない）。
 - 既存の本人確認→同意→grant保存→同一タブの戻りリンクを維持。14件のモックテスト成功。実ブラウザ/OAuth登録先での完了・残高取得は未確認。動画生成・課金・DB・モデル設定変更なし。
 - Vercel側にmainのpina-vercel-ops.yml限定、10分、flowvid-studio、inspect/logsの読み取り専用OIDCポリシーを設定済み。GitHub ActionsはmainでのみOIDC交換し、既存Gitデプロイを置き換えない。CLI版と認証Action SHAを固定、ログは固定分類数だけ。Personal 2FA、環境変数、決済変更なし。実OIDC交換・実接続はマージ後の実行で検証する。Preview成功を確認してからmainを更新する。
+
+
+## 2026-12-24 — 接続修正の実検証と公式アイコン
+- PR #322/main 36fcd958 本番デプロイ成功。iPhoneの接続許可保存画面を確認し、実プラグイン経由の残高取得も成功（生成なし）。GitHub ActionsのOIDC認証、Vercel本番inspect、ログ照会も実行成功。
+- 本人確認・同意・完了/キャンセル/期限切れのヘッダーとfaviconを既存の公式 `assets/brand/pina-icon-v2-favicon.png` に統一。表示用HTML/CSSのみ。CSPは同一オリジン画像だけ許可し、セッション、Origin、CSRF、grant、戻り先、モデル・決済は変更なし。21件のローカル表示・認証モック検証成功。ChatGPT側アプリ掲載アイコンとは別。プレビュー/本番画面確認を行う。
