@@ -1078,3 +1078,7 @@ Supabase本番プロジェクト(`jflpjsdjmlkmkqfahxwy`, ap-northeast-1, ACTIVE_
 - b36f8dc / dpl_Ao5MrsAWdMZLbNKxzfW7uazM4ZsC の公式Storage SDKからHTTP 413 size_limit。公式仕様ではバケット上限をプロジェクト全体上限より大きくできない。既存reference-imagesが50MiBのまま、検証用オブジェクト0件。Supabase管理画面は既存GitHub認証の後にMFA必須。追加操作をらんに依頼しないためそこで停止。権限の迂回・内部Storageテーブルの直書き・他バケット変更はしない。一時Storageビルドフックを外し、通常Previewへ戻す。
 - 実Stripeライブアカウントの月額/年額正規価格と有効なプロモーションコード0件、過去の10%年額Coupon無効を確認。Pina paid ledgerは0件・有効な有料残高なし（集計のみ）。手取り2.40円/crの仮定は年額10%割引時まで保守的に含め、公開価格に対してFX180円・変動20%余裕・20円固定余裕。2026-12-25公表市場USDJPY約162円。利益保証や実際の精算/返金原価証明ではない。今後割引/料金変更時に再計算が必要。
 - 4K保存の容量確認と実ブラウザ認証が未完了のため、#321はDraft、2.6/Flashの本番生成フラグはOFF、本番DBの変更とmergeは保留。実契約見積54/54、通知署名の公式経路、実PostgreSQL36/36、Node40/40、Chromiumモバイル8シナリオ（Flash480を含む）の成功は保全する。既存モデル・課金・ユーザー残高・プラグインは未変更。テスト実生成なし。
+
+### 2026-12-27 23:10 JST — Supabase保存上限変更（再検証開始）
+- らんの明示依頼と認証後、正規のSupabase管理画面でPinaのGlobal file size limitとreference-imagesのバケット制限のみ50→150MiBに変更。保存成功通知、SQLで157286400バイト・public/MIME設定不変。プラン・その他バケットは不変。
+- 既存の固定Preview・生成3フラグOFF限定の1回限りの検証フックを再追加。元の64MiB合成無音4Kを、提供元応答だけ模擬して実際のpersistVideoと公開ファイル再利用処理に通す。正確な固有パスのみ、SHA256全体照合、削除とリスト照合。実生成・残高・決済・履歴データを書き換えない。合格後はフックを解除する。
