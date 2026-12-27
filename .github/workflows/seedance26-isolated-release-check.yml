@@ -13,7 +13,7 @@ permissions:
 jobs:
   isolated:
     if: github.repository == 'pina753753-star/seedance-black-studio' && github.ref == 'refs/heads/codex/seedance26-standard-preview'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     services:
       postgres:
@@ -37,13 +37,14 @@ jobs:
         run: |
           set -euo pipefail
           npm install --prefix "$RUNNER_TEMP/pina-fixture" --no-audit --no-fund --save-exact pg@8.16.3 playwright@1.57.0
-          "$RUNNER_TEMP/pina-fixture/node_modules/.bin/playwright" install --with-deps chromium
       - name: Real PostgreSQL isolated SQL and webhook tests
         working-directory: tests/seedance26-integration
         run: |
           set -euo pipefail
           export NODE_PATH="$RUNNER_TEMP/pina-fixture/node_modules"
           PINA_LOCAL_POSTGRES_FIXTURE=true node --test request-db.test.cjs
+      - name: Install pinned browser for isolated UI tests
+        run: '"$RUNNER_TEMP/pina-fixture/node_modules/.bin/playwright" install --with-deps chromium'
       - name: Chromium mobile viewport synthetic interaction
         run: |
           set -euo pipefail
