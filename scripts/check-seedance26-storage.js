@@ -31,7 +31,13 @@ async function main(env=process.env){
  if(readError||before?.id!==BUCKET||before.public!==true||!sameTypes(before.allowed_mime_types)||![OLD,LIMIT].includes(Number(before.file_size_limit)))throw Error('unexpected_bucket_config');
  if(Number(before.file_size_limit)===OLD){
   const changed=await client.storage.updateBucket(BUCKET,{public:before.public,allowedMimeTypes:before.allowed_mime_types,fileSizeLimit:LIMIT});
-  if(changed.error)throw Error('bucket_update_failed');
+  if(changed.error){
+   const code=String(changed.error.statusCode||changed.error.status||'');
+   const message=String(changed.error.message||'');
+   const kind=/global|project.*limit|max(?:imum)? .*size|file.?size.*limit|exceed.*limit/i.test(message)?'size_limit':/permission|unauthori[sz]ed|forbidden|not allowed|row.level.security/i.test(message)?'permission':/invalid|validation|syntax/i.test(message)?'validation':'other';
+   console.error('SEEDANCE26_STORAGE_CONFIG_ERROR status='+(/^\d{3}$/.test(code)?code:'unknown')+' category='+kind);
+   throw Error('bucket_update_failed');
+  }
  }
  const {data:after,error:afterError}=await client.storage.getBucket(BUCKET);
  if(afterError||after?.id!==BUCKET||after.public!==true||!sameTypes(after.allowed_mime_types)||Number(after.file_size_limit)!==LIMIT)throw Error('bucket_verification_failed');
