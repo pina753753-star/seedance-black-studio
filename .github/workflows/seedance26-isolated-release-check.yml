@@ -1,0 +1,53 @@
+name: Seedance 2.6 isolated release check
+on:
+  push:
+    branches:
+      - codex/seedance26-standard-preview
+    paths:
+      - '.github/workflows/seedance26-isolated-release-check.yml'
+      - 'tests/seedance26-browser-smoke.cjs'
+      - 'tests/seedance26-buyer-browser.cjs'
+      - 'tests/seedance26-integration/request-db.test.cjs'
+permissions:
+  contents: read
+jobs:
+  isolated:
+    if: github.repository == 'pina753753-star/seedance-black-studio' && github.ref == 'refs/heads/codex/seedance26-standard-preview'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: pina_seedance26_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pina_seedance26_fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install only pinned test dependencies (no app credentials)
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/pina-fixture" --no-audit --no-fund --save-exact pg@8.16.3 playwright@1.57.0
+          "$RUNNER_TEMP/pina-fixture/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Real PostgreSQL isolated SQL and webhook tests
+        working-directory: tests/seedance26-integration
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$RUNNER_TEMP/pina-fixture/node_modules"
+          PINA_LOCAL_POSTGRES_FIXTURE=true node --test request-db.test.cjs
+      - name: Chromium mobile viewport synthetic interaction
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$RUNNER_TEMP/pina-fixture/node_modules"
+          export PINA_USE_PLAYWRIGHT_CHROMIUM=true
+          node tests/seedance26-browser-smoke.cjs
+          node tests/seedance26-buyer-browser.cjs

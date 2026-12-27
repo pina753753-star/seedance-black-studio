@@ -1,8 +1,21 @@
 'use strict';
 const assert=require('node:assert/strict'), {test, before, after}=require('node:test');
-const {PGlite}=require('@electric-sql/pglite'), fs=require('node:fs'), {randomUUID}=require('node:crypto');
-const db=new PGlite();
+const fs=require('node:fs'), {randomUUID}=require('node:crypto');
+const usePostgres=process.env.PINA_LOCAL_POSTGRES_FIXTURE==='true';
+let sqlClient;
+const localConnection={host:'127.0.0.1',port:5432,user:'postgres',password:'fixture_only',database:'pina_seedance26_fixture'};
+const db=usePostgres ? {
+ query:(...args)=>sqlClient.query(...args), exec:sql=>sqlClient.query(sql), close:()=>sqlClient?.end()
+} : new (require('@electric-sql/pglite').PGlite)();
 before(async()=>{
+ if(usePostgres){
+  // No database URL is accepted and no app credentials are used. Only the
+  // ephemeral GitHub runner service at loopback is supported.
+  if(process.env.GITHUB_ACTIONS!=='true'||process.env.GITHUB_REPOSITORY!=='pina753753-star/seedance-black-studio')throw Error('isolated runner only');
+  sqlClient=new (require('pg').Client)(localConnection);await sqlClient.connect();
+  const {rows}=await sqlClient.query('select current_database() db');
+  assert.equal(rows[0].db,localConnection.database);
+ }
  await db.exec(`create role anon; create role authenticated; create role service_role;
  create table public.profiles(id uuid primary key, plan text not null, account_status text not null);
  create table public.credit_balances(user_id uuid primary key,free_credits integer not null,subscription_credits integer not null,purchased_credits integer not null,subscription_expires_at timestamptz,purchased_expires_at timestamptz,updated_at timestamptz);
@@ -363,4 +376,27 @@ test('Flash reserve wrapper writes actual model, not standard',async()=>{
  const r=(await one('select public.seedance26_reserve_request($1,$2,$3,$4,$5,$6,$7,$8,$9) r',[f.user,randomUUID(),'text_to_video','猫','480p',5,'9:16',45,'bytedance/seedance-2.6-flash'])).r;
  assert.ok(r.task_id);
  assert.equal((await one('select model from public.generation_tasks where id=$1',[r.task_id])).model,'bytedance/seedance-2.6-flash');
+});
+
+if(usePostgres) test('independent PostgreSQL sessions serialize duplicate debit, claim and refund',async()=>{
+ const f=await fixture({sub:90,purchase:260,free:123});const before=await balance(f);
+ const Client=require('pg').Client,other=new Client(localConnection);await other.connect();
+ const r=async(client,sql,params)=>(await client.query(sql,params)).rows[0].r;
+ try {
+  const debitSQL='select public.deduct_seedance26_paid_generation_credits_atomic($1,$2,$3) r';
+  let results=await Promise.all([r(sqlClient,debitSQL,[f.task,f.user,180]),r(other,debitSQL,[f.task,f.user,180])]);
+  assert.deepEqual(results.map(x=>x.code).sort(),['already_deducted','deducted']);
+  assert.deepEqual(await balance(f),{free_credits:123,subscription_credits:0,purchased_credits:170});
+  assert.equal((await rows(f)).length,2);
+  const hash=token(),claimSQL='select public.seedance26_claim_submit($1,$2,$3,$4,$5,$6,$7) r';
+  const params=[f.task,f.user,ep,input,quote,hash,180];
+  results=await Promise.all([r(sqlClient,claimSQL,params),r(other,claimSQL,params)]);
+  assert.deepEqual(results.map(x=>x.code).sort(),['already_claimed','claimed']);
+  await age(f);
+  const refundSQL='select public.seedance26_refund_unlinked($1,$2) r';
+  results=await Promise.all([r(sqlClient,refundSQL,[f.task,false]),r(other,refundSQL,[f.task,false])]);
+  assert.deepEqual(results.map(x=>x.code).sort(),['already_refunded','refunded']);
+  assert.deepEqual(await balance(f),before);
+  assert.equal((await rows(f)).length,4);
+ }finally{await other.end();}
 });
