@@ -8,6 +8,8 @@ on:
       - 'tests/seedance26-browser-smoke.cjs'
       - 'tests/seedance26-buyer-browser.cjs'
       - 'tests/seedance26-integration/request-db.test.cjs'
+      - 'tests/seedance26-webhook-secret.test.js'
+      - 'tests/seedance26-recovery.test.js'
 permissions:
   contents: read
 jobs:
@@ -37,6 +39,8 @@ jobs:
         run: |
           set -euo pipefail
           npm install --prefix "$RUNNER_TEMP/pina-fixture" --no-audit --no-fund --save-exact pg@8.16.3 playwright@1.57.0
+      - name: Recovery and quote guard unit tests
+        run: node --test tests/seedance26-webhook-secret.test.js tests/seedance26-recovery.test.js tests/seedance26-flash.test.js tests/seedance26-paid-access.test.js
       - name: Real PostgreSQL isolated SQL and webhook tests
         working-directory: tests/seedance26-integration
         run: |

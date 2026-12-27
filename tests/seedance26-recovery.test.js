@@ -78,7 +78,7 @@ const vm = require('node:vm');
 const path = require('node:path');
 const policyModule = require('../api/_lib/seedance26-start-policy');
 const coreCode = fs.readFileSync(path.join(__dirname,'../api/_lib/seedance-start.js'),'utf8');
-function mockCore({changed=false, gate=true, stopped=false, confirmed=180, providerOk=false, input=text, active=true, debitResult=null, rpcOverride=null, recoveryReady=true, providerFixture=null}={}) {
+function mockCore({changed=false, gate=true, stopped=false, confirmed=180, providerOk=false, input=text, active=true, debitResult=null, rpcOverride=null, recoveryReady=true, secretReady=true, providerFixture=null}={}) {
  const observed=[];
  const env={VERCEL_ENV:'preview',SEEDANCE26_PREVIEW_QUOTE:'true',SEEDANCE26_PREVIEW_GENERATION:gate?'true':'false',SEEDANCE26_PREVIEW_QUOTE_USER_ID:'owner',WAVESPEED_API_KEY:'mock',SEEDANCE26_QUOTE_FX_SEN:'18000',SEEDANCE26_QUOTE_NET_CREDIT_MILLI_YEN:'2500',SEEDANCE26_QUOTE_RESERVE_BPS:'12000',SEEDANCE26_QUOTE_MAX_CREDITS:'500'};
  env.SUPABASE_URL='https://test.supabase.co';
@@ -112,6 +112,7 @@ function mockCore({changed=false, gate=true, stopped=false, confirmed=180, provi
  const auth=async()=>({ok:true,user:{id:'owner'},supabase:db});
  const deps={
   './seedance26-submit-adapter':require('../api/_lib/seedance26-submit-adapter'),
+  './seedance26-webhook-secret':{...require('../api/_lib/seedance26-webhook-secret'),resolveWebhookSecret:async()=>secretReady?'whsec_fixture_only':null},
   './seedance26-start-policy':{...policyModule,resolveSeedance26StartPrice:(req,body,env)=>policyModule.resolveSeedance26StartPrice(req,body,env,async(input)=>{
    observed.push(['quote',input]); return {ok:true,credits:180};
   })},
@@ -307,4 +308,10 @@ test('malformed request id rejected independently of prompt/price; valid id stri
  const clean=policyModule.prepareSeedance26Start(text,{env,userId:'owner'});
  assert.equal(good.fingerprint,clean.fingerprint);assert.deepEqual(good.payload,clean.payload);
  assert.equal(policyModule.prepareSeedance26Start({...text,client_request_id:'not-a-uuid'},{env,userId:'owner'}).ok,false);
+});
+
+test('actual start handler fails closed before reserve or paid debit when webhook secret unavailable',async()=>{
+ const h=mockCore({secretReady:false});await h.run();
+ assert.equal(h.result.status,503);assert.equal(h.result.body.error,'seedance26_unavailable');
+ assert.deepEqual(h.observed.map(x=>x[0]),['quote']);
 });

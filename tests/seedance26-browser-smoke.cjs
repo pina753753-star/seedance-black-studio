@@ -10,7 +10,7 @@ const path=require('node:path');
  const errors=[], calls=[];
  page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>{
-  window.FlowVidAuthGuard={getVerifiedToken:async()=> 'mock',requireSession:async()=>true};
+  window.FlowVidAuthGuard={getVerifiedToken:async()=> 'x.'+btoa(JSON.stringify({sub:'00000000-0000-4000-8000-000000000001'}))+'.x',requireSession:async()=>true,requireConfirmedUser:async()=>true};
  });
  const html=fs.readFileSync(path.join(__dirname,'../generate-prod.html'),'utf8');
  await page.route('**/*',route=>{
@@ -25,12 +25,14 @@ const path=require('node:path');
    calls.push(['start',route.request().postDataJSON()]);
    return route.fulfill({status:502,json:{ok:false,message:'mock failure',refunded:true}});
   }
+  if(u.pathname==='/api/seedance26-request-state')return route.fulfill({json:{ok:true,state:'failed',taskId:'00000000-0000-4000-8000-000000000002',refunded:true,noCharge:false}});
   if(u.pathname.startsWith('/api/'))return route.fulfill({json:{ok:true}});
   if(u.pathname.endsWith('.js'))return route.fulfill({contentType:'application/javascript',body:''});
   return route.abort();
  });
- await page.goto('http://pina.test/generate-prod.html?mode=text_to_video');
+ await page.goto('https://pina.test/generate-prod.html?mode=text_to_video');
  await page.waitForSelector('#model option[value="bytedance/seedance-2.6"]',{state:'attached',timeout:2500}).catch(e=>{throw new Error(e.message+' | '+errors.join('|'))});
+ await page.locator('details.settings > summary').click();
  await page.selectOption('#model','bytedance/seedance-2.6');
  await page.selectOption('#resolution','720p');
  await page.selectOption('#aspect','9:16');
@@ -42,7 +44,7 @@ const path=require('node:path');
  assert.equal(calls[0][1].aspect_ratio,'9:16');
  assert.equal(calls[0][1].prompt,'風が吹く。\n「やった！」');
  await page.locator('#create').click({timeout:3500});
- await page.waitForTimeout(150);
+ await page.getByText('クレジットは自動返金されました。',{exact:false}).waitFor({timeout:8000});
  assert.equal(calls.length,2);
  assert.equal(calls[1][1].seedance26_quote_fingerprint,'a'.repeat(64));
  assert.equal(calls[1][1].estimated_credits,180);

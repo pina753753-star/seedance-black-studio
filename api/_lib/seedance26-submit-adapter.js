@@ -1,12 +1,12 @@
 'use strict';
 const {newAttempt,classifySubmit}=require('./seedance26-submit-recovery');
+const {sourceConfigured}=require('./seedance26-webhook-secret');
 
 // Only explicit, same-deployment callback config can enable this candidate.
 // Never take callback URLs from a request. Do not open protected Preview to callbacks.
 function callbackOrigin(env) {
   if (env.SEEDANCE26_RECOVERY_ENABLED !== 'true' ||
-      typeof env.SEEDANCE26_WEBHOOK_SECRET !== 'string' ||
-      !env.SEEDANCE26_WEBHOOK_SECRET.startsWith('whsec_')) return null;
+      !sourceConfigured(env)) return null;
   if(env.VERCEL_ENV==='production')return 'https://www.pinastudio.jp';
   if(env.VERCEL_ENV==='preview'&&typeof env.VERCEL_URL==='string'&&/^[a-z0-9-]+\.vercel\.app$/.test(env.VERCEL_URL))return 'https://'+env.VERCEL_URL;
   return null;

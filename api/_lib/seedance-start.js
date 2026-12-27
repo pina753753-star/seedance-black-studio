@@ -7,6 +7,7 @@ const { checkGenerationControl, REFUND_UNCONFIRMED_MESSAGE } = require('./genera
 const { calculateVideoCreditCost } = require('./video-pricing.js');
 const { SEEDANCE_26_MODEL, SEEDANCE_26_FLASH_MODEL, isSeedance26Model, canQuoteSeedance26, canStartSeedance26, prepareSeedance26Start, resolveSeedance26StartPrice } = require('./seedance26-start-policy');
 const { submitSeedance26 } = require('./seedance26-submit-adapter');
+const { resolveWebhookSecret } = require('./seedance26-webhook-secret');
 const { DEFAULT_MODEL, validateVideoGenerationOptions } = require('./video-model-validation.js');
 const { buildProviderPrompt } = require('./video-provider-prompt.js');
 const {
@@ -738,6 +739,11 @@ return async function handler(req, res) {
       return res.status(seedance26Quote.status).json({ok:false,error:seedance26Quote.error,
         ...(seedance26Quote.credits ? {credits:seedance26Quote.credits} : {}),
         message:'見積もりを確認できませんでした。もう一度見積もりをしてください。'});
+    }
+    // Confirm that the signed recovery callback can be verified before reserving
+    // or deducting any 2.6 credits, including the opt-in provider-secret source.
+    if (seedance26 && !await resolveWebhookSecret(process.env)) {
+      return res.status(503).json({ok:false,error:'seedance26_unavailable',message:'Seedance 2.6は現在利用できません。'});
     }
     const creditCost = seedance26Quote ? seedance26Quote.credits : isKlingDance
       ? klingDance.klingDanceCredits(klingDanceSeconds)

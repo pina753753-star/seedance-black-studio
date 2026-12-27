@@ -201,7 +201,8 @@ async function call(f,t,event,opts={}){
  let status; const res={status(n){status=n;return this},end(){},setHeader(){}};
  const requests=[];
  const authoritative=opts.authoritative||{code:200,data:{id:event.id,model:event.model,input:event.input,urls:{get:'https://api.wavespeed.ai/api/v3/predictions/'+event.id+'/result'}}};
- const handler=createHandler({env:{SEEDANCE26_WEBHOOK_SECRET:whSecret,WAVESPEED_API_KEY:'test-only',SEEDANCE26_RECOVERY_ENABLED:'false'},client:()=>dbAdapter,
+ const handler=createHandler({env:{...(opts.dynamic?{SEEDANCE26_WEBHOOK_SECRET_SOURCE:'provider'}:{SEEDANCE26_WEBHOOK_SECRET:whSecret}),WAVESPEED_API_KEY:'test-only',SEEDANCE26_RECOVERY_ENABLED:'false'},client:()=>dbAdapter,
+ ...(opts.dynamic?{resolveSecret:opts.resolveSecret||(()=>Promise.resolve(whSecret))}:{}),
  fetchImpl:async(url,init)=>{requests.push({url,method:init.method,redirect:init.redirect});if(opts.networkFailure)throw Error('timeout');return {ok:!opts.providerFailure,text:async()=>JSON.stringify(authoritative)}}});
  await handler(req,res); return {status,requests};
 }
@@ -399,4 +400,16 @@ if(usePostgres) test('independent PostgreSQL sessions serialize duplicate debit,
   assert.deepEqual(await balance(f),before);
   assert.equal((await rows(f)).length,4);
  }finally{await other.end();}
+});
+
+test('provider-secret callback: no secret fetch for wrong attempt; signed exact callback remains idempotent',async()=>{
+ const {f,t,event}=await webhookFixture();let secrets=0;
+ const opts={dynamic:true,resolveSecret:async()=>{secrets++;return whSecret}};
+ assert.equal((await call(f,makeToken(),event,opts)).status,404);assert.equal(secrets,0);
+ assert.equal((await call(f,t,event,{...opts,sign:{ts:1}})).status,400);assert.equal(secrets,0);
+ assert.equal((await call(f,t,event,{...opts,resolveSecret:async()=>null})).status,503);
+ assert.equal((await call(f,t,event,{...opts,raw:Buffer.from('{}')})).status,400);
+ assert.equal((await task(f)).api_task_id,null);
+ assert.equal((await call(f,t,event,opts)).status,204);assert.equal((await call(f,t,event,opts)).status,204);
+ assert.equal((await task(f)).api_task_id,event.id);
 });
