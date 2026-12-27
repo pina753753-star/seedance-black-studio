@@ -13,6 +13,7 @@ const html=fs.readFileSync(path.join(__dirname,'../generate-prod.html'),'utf8');
   {label:'4K stale client eligibility',resolution:'4k',responses:[{status:403,error:'seedance26_subscription_required'}],expect:'クレジット購入だけでは利用できません'},
   {label:'unavailable quote',resolution:'720p',responses:[{status:503,error:'seedance26_quote_unavailable'}],expect:'見積もりを確認できませんでした'},
   {label:'account check',resolution:'720p',responses:[{status:403,error:'seedance26_account_check_required'}],expect:'追加購入の前にご確認ください'},
+  {label:'Flash 480p quote-only preview',model:'bytedance/seedance-2.6-flash',resolution:'480p',responses:[{credits:45,eligiblePaidCredits:100,viewOnly:true}],expect:'消費クレジット：45',flash:true},
   {label:'mixed paid/free, re-quote before start',resolution:'720p',responses:[{credits:180,eligiblePaidCredits:100},{credits:180,eligiblePaidCredits:200}],expect:'2.6に使える 100 cr／あと 80 cr',short:true}
  ];
  for(const f of fixtures){
@@ -24,12 +25,12 @@ const html=fs.readFileSync(path.join(__dirname,'../generate-prod.html'),'utf8');
    const u=new URL(route.request().url()),m=route.request().method();
    if(u.pathname==='/generate-prod.html')return route.fulfill({contentType:'text/html',body:html});
    if(u.pathname==='/api/credit-access')return route.fulfill({json:{ok:true,resolution1080:true}}); // simulate stale client eligibility; server authoritative
-   if(u.pathname==='/api/seedance-start'&&m==='GET')return route.fulfill({json:{seedance26:{visible:true}}});
+   if(u.pathname==='/api/seedance-start'&&m==='GET')return route.fulfill({json:{seedance26:{visible:true},seedance26Flash:{visible:true}}});
    if(u.pathname==='/api/seedance26-preview-quote'){
     const idx=calls.filter(x=>x[0]==='quote').length;calls.push(['quote',route.request().postDataJSON()]);
     const q=f.responses[idx];
     if(!q)return route.fulfill({status:500,json:{error:'unexpected'}});
-    return route.fulfill({status:q.status||200,json:q.error?{ok:false,error:q.error}:{ok:true,credits:q.credits,eligiblePaidCredits:q.eligiblePaidCredits,fingerprint:'a'.repeat(64),viewOnly:false}});
+    return route.fulfill({status:q.status||200,json:q.error?{ok:false,error:q.error}:{ok:true,credits:q.credits,eligiblePaidCredits:q.eligiblePaidCredits,fingerprint:'a'.repeat(64),viewOnly:q.viewOnly===true}});
    }
    if(u.pathname==='/api/seedance-start'&&m==='POST'){calls.push(['start',route.request().postDataJSON()]);return route.fulfill({status:402,json:{ok:false,required:180,balance:400}});}
    if(u.pathname==='/api/seedance26-request-state'){calls.push(['request-state',route.request().postDataJSON()]);return route.fulfill({json:{ok:true,state:'closed'}});}
@@ -40,16 +41,18 @@ const html=fs.readFileSync(path.join(__dirname,'../generate-prod.html'),'utf8');
   await page.goto('https://pina.test/generate-prod.html?mode=text_to_video');
   await page.waitForSelector('#model option[value="bytedance/seedance-2.6"]',{state:'attached'});
   await page.locator('details.settings').filter({has:page.locator('#model')}).locator('summary').click();
- await page.selectOption('#model','bytedance/seedance-2.6');
+ await page.selectOption('#model',f.model||'bytedance/seedance-2.6');
   await page.waitForFunction(res=>{const opt=Array.from(document.querySelector('#resolution').options).find(o=>o.value===res);return opt&&!opt.disabled},f.resolution);
   await page.selectOption('#resolution',f.resolution);
   await page.selectOption('#aspect','9:16');
   await page.fill('#prompt','風が吹く。\n「やった！」');
-  assert.match(await page.locator('#seedance26Policy').textContent(),/1080p・4Kは有効なサブスク限定/);
+  if(f.flash){assert.match(await page.locator('#seedance26Policy').textContent(),/480p・720pは対象/);assert.equal(await page.locator('#resolution option[value="4k"]').count(),0);}
+  else assert.match(await page.locator('#seedance26Policy').textContent(),/1080p・4Kは有効なサブスク限定/);
   await page.locator('#create').click();
   await page.waitForFunction(expected=>document.querySelector('#seedance26QuoteNotice').textContent.includes(expected),f.expect);
   assert.equal(calls.length,1);assert.equal(calls[0][1].resolution,f.resolution);assert.equal(calls[0][1].prompt,'風が吹く。\n「やった！」');
-  if(f.short){
+  if(f.flash){assert.equal(calls[0][1].model,f.model);assert.equal(await page.locator('#create').isDisabled(),true);assert.equal(calls.filter(x=>x[0]==='start').length,0);}
+  else if(f.short){
    assert.match(await page.locator('#create').textContent(),/有料残高を再確認/);
    await page.locator('#create').click();
    await page.waitForFunction(()=>document.querySelector('#create').textContent.includes('作成する ✦ 180'));

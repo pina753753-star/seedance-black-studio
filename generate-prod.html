@@ -422,7 +422,7 @@ function syncSeedance26Option(){
 function seedance26QuoteErrorMessage(error){
   if(error==='seedance26_upload_required')return '画像をSeedance 2.6で添付し直してください。';
   if(error==='seedance26_credits_required')return 'Seedance 2.6には無料クレジットを使えません。利用できる有料クレジットが確認できませんでした。必要数が確認できるまでは購入をお待ちください。';
-  if(error==='seedance26_subscription_required')return '1080p・4Kは有効なサブスク限定です。クレジット購入だけでは利用できません。720pまたはプランをご確認ください。';
+  if(error==='seedance26_subscription_required')return $('model').value===SEEDANCE26_FLASH_MODEL?'1080pは有効なサブスク限定です。クレジット購入だけでは利用できません。480p・720pまたはプランをご確認ください。':'1080p・4Kは有効なサブスク限定です。クレジット購入だけでは利用できません。720pまたはプランをご確認ください。';
   if(error==='seedance26_account_check_required')return 'アカウントまたはお支払い状況の確認が必要です。追加購入の前にご確認ください。';
   return '見積もりを確認できませんでした。';
 }
@@ -435,6 +435,7 @@ function syncSeedance26Controls(){
     seedance26NoticeKey=null;$('seedance26QuoteNotice').textContent='';
   }
   const on=seedance26Selected();$('seedance26Controls').hidden=!on;
+  if(on&&$('seedance26Policy'))$('seedance26Policy').textContent=$('model').value===SEEDANCE26_FLASH_MODEL?'無料クレジットは利用できません。480p・720pは対象の購入・サブスククレジットで利用できます。1080pは有効なサブスク限定です。':'無料クレジットは利用できません。720pは対象の購入・サブスククレジットで利用できます。1080p・4Kは有効なサブスク限定です。';
   $('seedance26LastWrap').hidden=!on||mode!=='image_to_video';
   $('seedance26LastRemove').hidden=!on||mode!=='image_to_video'||!seedance26LastAsset;
   $('seedance26Hint').textContent=mode==='image_to_video'?'動画の縦横比は、最初の画像に合わせます。':mode==='reference_to_video'?'画像は最大9枚。プロンプトの @Image 1、@Image 2 は添付順です。':'テキストのみで生成します。';
