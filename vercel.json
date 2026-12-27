@@ -1,5 +1,5 @@
 {
-  "buildCommand": "npm run build",
+  "buildCommand": "node scripts/check-seedance26-preview-pricing.js && npm run build",
   "outputDirectory": "public",
   "functions": {
     "api/reference-dance-confirm-upload.js": {
