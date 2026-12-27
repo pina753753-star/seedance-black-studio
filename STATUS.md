@@ -1073,3 +1073,8 @@ Supabase本番プロジェクト(`jflpjsdjmlkmkqfahxwy`, ap-northeast-1, ACTIVE_
 - Storage事前確認：Supabase Pro、既存保管バケット50MiB（画像アップロードは別の10/20MiB制限・書込RLSなし）、他バケット150MiB。全オブジェクト約3.49GB。2.6長尺を切り詰めないため既存reference-imagesのみ150MiBへ更新し、MIME・public設定は保持。固定Previewブランチ・生成OFF時のみ公式Storage SDKを使用し、無音の自作4K 30秒MP4（64MiBの正規free boxパディング）1個を一時アップロード・公開GETの完全SHA256照合・削除確認する。動画生成/ユーザーの記録・残高/他バケットには触れない。現時点ではテスト未実行、本番生成未有効。
 - 06f12f2のGitHub CI #52079687321で単体40/40・PostgreSQL36/36・Chromiumモバイル7シナリオ全合格。実認証済み実機ではなく合成APIを使用、入力日本語改行・見積→確認・無料残高拒否、1080/4K制限、再見積と返還を確認。Flash表示の価格案内を480/720p向けに分ける小修正と専用のブラウザ見積テストを追加。
 - 4abf2ee GitHub CIはFlash 480pブラウザ追加分も含め合格。VercelはStorage SDKのupdateBucketで失敗し、実バケットの50MiBは不変、合成オブジェクト0件をSQL確認。秘密を表示せず拒否のHTTP分類のみ記録できるよう診断を追加。
+
+### 2026-12-27 17:20 JST — 公開判断（Storage上限の管理権限待ち）
+- b36f8dc / dpl_Ao5MrsAWdMZLbNKxzfW7uazM4ZsC の公式Storage SDKからHTTP 413 size_limit。公式仕様ではバケット上限をプロジェクト全体上限より大きくできない。既存reference-imagesが50MiBのまま、検証用オブジェクト0件。Supabase管理画面は既存GitHub認証の後にMFA必須。追加操作をらんに依頼しないためそこで停止。権限の迂回・内部Storageテーブルの直書き・他バケット変更はしない。一時Storageビルドフックを外し、通常Previewへ戻す。
+- 実Stripeライブアカウントの月額/年額正規価格と有効なプロモーションコード0件、過去の10%年額Coupon無効を確認。Pina paid ledgerは0件・有効な有料残高なし（集計のみ）。手取り2.40円/crの仮定は年額10%割引時まで保守的に含め、公開価格に対してFX180円・変動20%余裕・20円固定余裕。2026-12-25公表市場USDJPY約162円。利益保証や実際の精算/返金原価証明ではない。今後割引/料金変更時に再計算が必要。
+- 4K保存の容量確認と実ブラウザ認証が未完了のため、#321はDraft、2.6/Flashの本番生成フラグはOFF、本番DBの変更とmergeは保留。実契約見積54/54、通知署名の公式経路、実PostgreSQL36/36、Node40/40、Chromiumモバイル8シナリオ（Flash480を含む）の成功は保全する。既存モデル・課金・ユーザー残高・プラグインは未変更。テスト実生成なし。
