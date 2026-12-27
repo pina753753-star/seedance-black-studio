@@ -1050,3 +1050,8 @@ Supabase本番プロジェクト(`jflpjsdjmlkmkqfahxwy`, ap-northeast-1, ACTIVE_
 - らんの明示承認により、#321の既存履歴を残したまま最新main ba8f1e5a をマージし、通常2.6＋Flashの検証済み統合差分を反映。プラグイン資産・OIDC等のmain更新は維持。GitHub Preview専用で、実単価と動作確認前に本番マージしない。
 - 再検証時にKling長時間履歴のVMが共通モデル判定関数を読み込まず失敗したため、実関数をVMへ追加し既存のKling 3ケースを再実行。生成コードは変更なし。確認済みPreviewオーナーにだけ、既存見積経路から返る正確なモデルID、USD定価、割引後価格の数値を返す。本番では返さない。秘密鍵、生成、クレジット消費、DB変更なし。
 - Node関連211件、独立SQL/API/UI/cron 63件、合計274件とbuildを確認。以前の全体テストの既知失敗・端末実動作/実契約原価は未確認。Preview生成フラグはOFFのまま価格とUIを検証する。
+
+### 2026-12-27 14:35 JST — 2.6見積専用Preview環境
+- Vercelへのメール認証と認証アプリ確認が完了し、461aae3 のPreview Readyを管理画面で確認。既存WaveSpeedキーはProductionとPreviewに設定済み（値の取得なし）。
+- 確認済み管理者アカウント限定、対象ブランチ codex/seedance26-standard-preview のみ。見積2種を有効化、上限4500cr、通常/Flash/Previewの生成フラグ3つは明示false。設定保存を確認。本番の環境変数は変更していない。
+- 手動Redeployは追加認証を求めるためキャンセル。通常のGitHub連携Previewで検証する。本番マージ、DB移行、実生成、決済、契約原価確認はまだ行っていない。
