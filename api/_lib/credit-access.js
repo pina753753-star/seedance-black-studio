@@ -65,7 +65,7 @@ async function getCreditAccess(db, userId, { paidPlans = MODEL_PLANS, now = Date
     ]);
     if (grant.error || held.error || risk.error) throw new Error('lookup');
     const hasPurchasedAccess = Boolean(grant.data && !held.data && !risk.data);
-    return { ...result, allowed: hasPurchasedAccess, hasPurchasedAccess, ...(held.data || risk.data ? { error: 'payment_risk_hold' } : {}) };
+    return { ...result, allowed: hasPurchasedAccess, hasPurchasedAccess, ...(paidOnly && hasPurchasedAccess ? { eligiblePaidCredits: Number(balanceRow.purchased_credits) } : {}), ...(held.data || risk.data ? { error: 'payment_risk_hold' } : {}) };
   } catch (_) {
     return { ...result, ok: false, error: 'purchase_access_lookup_failed' };
   }

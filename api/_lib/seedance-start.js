@@ -5,7 +5,8 @@ const { resolveModerationDecision } = require('./moderation-decision.js');
 const { requireConfirmedAuth } = require('./confirmed-auth.js');
 const { checkGenerationControl, REFUND_UNCONFIRMED_MESSAGE } = require('./generation-control.js');
 const { calculateVideoCreditCost } = require('./video-pricing.js');
-const { SEEDANCE_26_MODEL, canQuoteSeedance26, canStartSeedance26, prepareSeedance26Start, resolveSeedance26StartPrice } = require('./seedance26-start-policy');
+const { SEEDANCE_26_MODEL, SEEDANCE_26_FLASH_MODEL, isSeedance26Model, canQuoteSeedance26, canStartSeedance26, prepareSeedance26Start, resolveSeedance26StartPrice } = require('./seedance26-start-policy');
+const { submitSeedance26 } = require('./seedance26-submit-adapter');
 const { DEFAULT_MODEL, validateVideoGenerationOptions } = require('./video-model-validation.js');
 const { buildProviderPrompt } = require('./video-provider-prompt.js');
 const {
@@ -328,12 +329,12 @@ const PROVIDER_ERROR_MESSAGES = {
 //   3. neither → INSERT with status='queued', returns task_id
 // RPC errors abort task reservation; no direct INSERT fallback is used because
 // that would bypass the active-generation and cooldown checks.
-async function createTask(db, { userId, mode, model, prompt, resolution, duration, aspectRatio, creditCost }) {
+async function createTask(db, { userId, mode, model, prompt, resolution, duration, aspectRatio, creditCost, clientRequestId=null }) {
   try {
-    const { data, error } = await db.rpc('reserve_generation_task', {
+    const { data, error } = await db.rpc(clientRequestId?'seedance26_reserve_request':'reserve_generation_task', {
       p_user_id:       userId,
       p_mode:          mode,
-      p_model:         String(model || DEFAULT_MODEL),
+      ...(clientRequestId?{p_request_id:clientRequestId,...(model===SEEDANCE_26_FLASH_MODEL?{p_model:model}:{})}:{p_model:String(model || DEFAULT_MODEL)}),
       p_prompt:        prompt,
       p_resolution:    resolution,
       p_duration_secs: Number(duration),
@@ -422,6 +423,7 @@ return async function handler(req, res) {
       kling40Reference: (kling40ReferenceEnabled(process.env) || kling40ReferencePreview(process.env))
         ? { creditsPerSecond: KLING40_REFERENCE_RATES, viewOnly: kling40ReferencePreview(process.env) } : null,
       seedance26: canQuoteSeedance26(process.env) ? {visible:true} : null,
+      seedance26Flash: canQuoteSeedance26(process.env,SEEDANCE_26_FLASH_MODEL) ? {visible:true} : null,
       note: 'POST only. Authorization: Bearer <supabase-jwt> required.',
       requiredEnv: 'OPENROUTER_API_KEY and WAVESPEED_API_KEY for Seedance 2.5 standard/Turbo'
     });
@@ -453,14 +455,15 @@ return async function handler(req, res) {
 
   try {
     const body = jsonBody(req);
-    const isSeedance26 = body.model === SEEDANCE_26_MODEL;
+    const isSeedance26 = isSeedance26Model(body.model);
     let seedance26 = null;
     if (isSeedance26) {
-      if (!canStartSeedance26(process.env, user.id)) {
+      if (!canStartSeedance26(process.env, user.id, body.model)) {
         return res.status(503).json({ok:false,error:'seedance26_unavailable',message:'Seedance 2.6は現在利用できません。'});
       }
       seedance26 = prepareSeedance26Start(body,{userId:user.id,env:process.env});
       if (!seedance26.ok) return res.status(400).json(seedance26);
+      if(!body.client_request_id)return res.status(400).json({ok:false,error:'seedance26_request_id_required'});
     }
     // The motion (Kling) method takes no user prompt: the server uses its own fixed texts and
     // ignores body.prompt entirely. Every other method still requires a prompt.
@@ -472,7 +475,7 @@ return async function handler(req, res) {
     // deductions, and the OpenRouter request. Missing fields retain the existing
     // Seedance 2.0 defaults for backward compatibility.
     const options = seedance26 ? {
-      ok:true, model:SEEDANCE_26_MODEL, mode:seedance26.input.mode,
+      ok:true, model:seedance26.input.model, mode:seedance26.input.mode,
       resolution:seedance26.payload.resolution, duration:seedance26.payload.duration,
       aspectRatio:seedance26.payload.aspect_ratio || 'auto'
     } : validateVideoGenerationOptions({
@@ -623,7 +626,7 @@ return async function handler(req, res) {
     if (generationAccess.accountStatus && generationAccess.accountStatus !== 'active') return res.status(403).json({ ok: false, error: 'account_restricted' });
     // New requests only: never rewrite existing tasks, output policy or balances.
     if ((resolution === '1080p' || (isSeedance26 && resolution === '4k')) && generationAccess.hasActiveSubscription !== true) {
-      return res.status(403).json({ ok: false, error: 'resolution_subscription_required', message: isSeedance26 ? '1080p・4Kは有効なサブスク会員限定です。非サブスクでは720pを選択してください。' : '1080pは有効なサブスク会員限定です。非サブスクでは720p以下を選択してください。' });
+      return res.status(403).json({ ok: false, error: 'resolution_subscription_required', message: isSeedance26 ? '1080p・4Kは有効なサブスク会員限定です。非サブスクでは720p以下を選択してください。' : '1080pは有効なサブスク会員限定です。非サブスクでは720p以下を選択してください。' });
     }
     if (referenceDanceAssetId) {
       if (!isReferenceDanceUuid(referenceDanceAssetId)) {
@@ -887,9 +890,10 @@ return async function handler(req, res) {
       // Motion Control follows the inspected source, not the disabled UI controls.
       duration: referenceDance ? referenceDance.billableSeconds : duration,
       aspectRatio: referenceDance ? referenceDance.aspectRatio : aspectRatio,
-      creditCost
+      creditCost,clientRequestId:seedance26?body.client_request_id:null
     });
     if (!taskResult.id) {
+      if(seedance26&&['request_replayed','request_closed'].includes(taskResult.rejection))return res.status(202).json({ok:true,submissionPending:true,clientRequestId:body.client_request_id});
       // active_generation: queued/processing task exists, or 23505 from concurrent INSERT
       if (taskResult.rejection === 'active_generation' || taskResult.code === '23505') {
         return res.status(409).json({
@@ -1194,6 +1198,17 @@ return async function handler(req, res) {
         refunded: refundConfirmed,
         creditRefunded: refundConfirmed ? creditCost : 0
       });
+    }
+
+    if (seedance26) {
+      // The dedicated durable attempt wins before any WaveSpeed submit. Never
+      // run the legacy refund/relaxed tracking fallback for this model.
+      orStarted = true;
+      const outcome = await submitSeedance26({
+        db, userId:user.id, taskId, request:seedance26, creditCost,
+        creditBalance:deduction.newBalance, apiKey, env:process.env, fetchImpl:fetch
+      });
+      return res.status(outcome.status).json(outcome.body);
     }
 
     // reserve_generation_task/deduct_generation_credits_atomic initially store

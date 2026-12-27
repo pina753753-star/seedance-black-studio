@@ -1,7 +1,7 @@
 'use strict';
 const {Server,WebStandardStreamableHTTPServerTransport}=require('@modelcontextprotocol/server');
 function createSdkServer(core,context){
- const server=new Server({name:'pina-local',version:'0.1.0'},{capabilities:{tools:{}}});
+ const server=new Server({name:'pina-local',version:'0.1.0',title:'Pina Studio',icons:[{src:'https://www.pinastudio.jp/assets/brand/pina-plugin-icon.png',mimeType:'image/png',sizes:['256x256']}]},{capabilities:{tools:{}}});
  server.setRequestHandler('tools/list',()=>({tools:core.listTools().map(t=>({...t,_meta:{securitySchemes:t.securitySchemes}}))}));
  server.setRequestHandler('tools/call',r=>core.handle(r,context));
  return server;

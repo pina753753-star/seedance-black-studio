@@ -9,6 +9,70 @@ const SUPABASE_URL = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABAS
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_ANON_KEY || '';
 const VIDEO_BUCKET = process.env.FLOWVID_VIDEO_BUCKET || 'reference-images';
 const CREDIT_RATE = 110;
+const {isSeedance26Model}=require('./_lib/seedance26');
+const SEEDANCE26_MODES = Object.freeze({
+  text_to_video: 'text-to-video', image_to_video: 'image-to-video', reference_to_video: 'reference-to-video'
+});
+function isSeedance26(task) { return isSeedance26Model(task?.model); }
+function seedance26Tracking(task) {
+  const id = task?.api_task_id;
+  return isSeedance26(task) && task.api_provider === 'wavespeed' &&
+    typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id) &&
+    Object.hasOwn(SEEDANCE26_MODES, task.mode) &&
+    task.polling_url === `${WAVESPEED_RESULT_BASE}/${id}/result`;
+}
+function seedance26ResultMatches(task, body) {
+  return seedance26Tracking(task) && body?.code === 200 && body.data?.id === task.api_task_id &&
+    body.data.model === task.model + '/' + SEEDANCE26_MODES[task.mode] &&
+    (body.data.urls?.get === undefined || body.data.urls.get === task.polling_url);
+}
+function seedance26Output(body) {
+  const outputs = body?.data?.outputs;
+  if (!Array.isArray(outputs) || outputs.length !== 1 || typeof outputs[0] !== 'string') return null;
+  try {
+    const u = new URL(outputs[0]);
+    return u.protocol === 'https:' && !u.username && !u.password && !isStatusEndpointUrl(outputs[0]) ? outputs[0] : null;
+  } catch (_) { return null; }
+}
+function seedance26PublicVideo(url) {
+  try {
+    const u = new URL(url), expected = new URL(SUPABASE_URL);
+    return u.protocol === 'https:' && u.origin === expected.origin &&
+      u.pathname.startsWith('/storage/v1/object/public/' + VIDEO_BUCKET + '/') &&
+      !u.pathname.includes('/watermark-inputs/') && !u.username && !u.password;
+  } catch (_) { return false; }
+}
+function exactSeedance26Query(q, expectedTask) {
+  return expectedTask ? q.eq('id', expectedTask.id).eq('user_id', expectedTask.user_id)
+    .eq('model', expectedTask.model).eq('api_provider', 'wavespeed') : q;
+}
+function seedance26Waiting(task) {
+  return {ok:true,done:false,jobStatus:'processing',jobId:task.api_task_id};
+}
+async function seedance26SavedResponse(db, task, requiresWatermark) {
+  try {
+    const result = await exactSeedance26Query(db.from('generation_tasks')
+      .select('id,user_id,model,api_provider,api_task_id,polling_url,mode,status,settings,output_url,watermarked_url,credit_cost')
+      .eq('api_task_id', task.api_task_id), task).maybeSingle();
+    const row = result.data;
+    if (result.error || !row || !seedance26Tracking(row) || row.settings?.watermark_required !== requiresWatermark) return {status:503,body:{ok:false,error:'state_unavailable'}};
+    if (row.status === 'completed') {
+      const saved = requiresWatermark ? row.watermarked_url : row.output_url;
+      if (!seedance26PublicVideo(saved)) return {status:503,body:{ok:false,error:'artifact_unavailable'}};
+      const check = await verifyPublicObject(saved);
+      if (!check.ok) return {status:503,body:{ok:false,error:'artifact_unavailable'}};
+      return {status:200,body:{ok:true,done:true,status:'completed',jobStatus:'completed',jobId:row.api_task_id,
+        videoUrl:saved,finalCredits:row.credit_cost,estimatedCredits:row.credit_cost}};
+    }
+    if (['failed','expired','cancelled','canceled'].includes(row.status)) {
+      const r = await db.rpc('seedance26_request_state',{p_user_id:row.user_id,p_request_id:null,p_task_id:row.id});
+      if (r.error || r.data?.state !== 'failed') return {status:503,body:{ok:false,error:'state_unavailable'}};
+      return {status:200,body:{ok:false,done:false,jobStatus:'failed',jobId:row.api_task_id,
+        refunded:r.data.refunded===true,noCharge:r.data.noCharge===true,error:'generation_failed'}};
+    }
+    return {status:200,body:seedance26Waiting(row)};
+  } catch (_) { return {status:503,body:{ok:false,error:'state_unavailable'}}; }
+}
 const RESULT_WAIT_MIN_MS = 5 * 60 * 1000;
 const RESULT_WAIT_MIN_ATTEMPTS = 5;
 const RESULT_ATTEMPT_MIN_INTERVAL_MS = 10 * 1000;
@@ -230,14 +294,16 @@ async function creditDeltaCharge(db, userId, taskId, amount) {
 
 // Atomically claims the completed task, settles the credit delta, and
 // writes credit metadata to generation_tasks.settings.credit_settlement.
-async function processFinalCredits(db, resolvedJobId, costUsd, videoUrl, watermarkedUrl = null) {
+async function processFinalCredits(db, resolvedJobId, costUsd, videoUrl, watermarkedUrl = null, expectedTask = null) {
+  if (expectedTask && (!seedance26Tracking(expectedTask) || typeof expectedTask.settings?.watermark_required !== 'boolean' ||
+    (expectedTask.settings.watermark_required && !watermarkedUrl) || !seedance26PublicVideo(watermarkedUrl || videoUrl))) return null;
   if (!db || !resolvedJobId) return null;
   try {
-    const { data: task } = await db
+    const { data: task } = await exactSeedance26Query(db
       .from('generation_tasks')
       .select('id,user_id,credit_cost,status,prompt,mode,settings')
       .eq('api_task_id', resolvedJobId)
-      .in('status', ['queued', 'processing'])
+      .in('status', ['queued', 'processing']), expectedTask)
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
@@ -376,15 +442,16 @@ function isFailedStatus(status, provider = 'openrouter') {
 // Looks up the active task and delegates the entire failure/refund transition to
 // the database RPC. Its row lock and unique refund ledger make repeated polls
 // and concurrent failure handlers idempotent.
-async function processRefundIfNeeded(db, jobId, jobStatus, errorMessage) {
+async function processRefundIfNeeded(db, jobId, jobStatus, errorMessage, expectedTask = null) {
+  if (expectedTask && !seedance26Tracking(expectedTask)) return {confirmed:false,refunded:false};
   if (!db || !jobId || jobStatus !== 'failed') return { confirmed: false, refunded: false };
 
   // Find the task — only eligible if still in a non-terminal state
-  const { data: task } = await db
+  const { data: task } = await exactSeedance26Query(db
     .from('generation_tasks')
     .select('id,api_provider,api_task_id')
     .eq('api_task_id', jobId)
-    .in('status', ['queued', 'processing'])
+    .in('status', ['queued', 'processing']), expectedTask)
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();
@@ -590,14 +657,15 @@ async function recordResultWait(db, resolvedJobId, reason) {
 // retries of the free-plan watermark step (settings.watermark_wait) instead of
 // the "no video URL yet" wait. Kept separate so the two grace periods never
 // share state or interfere with each other's attempt counters.
-async function recordWatermarkWait(db, resolvedJobId, reason) {
+async function recordWatermarkWait(db, resolvedJobId, reason, expectedTask = null) {
+  if (expectedTask && !seedance26Tracking(expectedTask)) return {state:'not_found'};
   if (!db || !resolvedJobId) return { state: 'not_found' };
 
-  const { data: task, error: selectError } = await db
+  const { data: task, error: selectError } = await exactSeedance26Query(db
     .from('generation_tasks')
     .select('id,settings')
     .eq('api_task_id', resolvedJobId)
-    .in('status', ['queued', 'processing'])
+    .in('status', ['queued', 'processing']), expectedTask)
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();
@@ -941,7 +1009,7 @@ return async function handler(req, res) {
   if (requestedJobId) {
     const result = await ownershipDb
       .from('generation_tasks')
-      .select('id,user_id,api_task_id,polling_url,api_provider,settings,status,output_url,watermarked_url')
+      .select('id,user_id,model,mode,credit_cost,api_task_id,polling_url,api_provider,settings,status,output_url,watermarked_url')
       .eq('user_id', auth.user.id)
       .eq('api_task_id', requestedJobId)
       .order('created_at', { ascending: false })
@@ -954,7 +1022,7 @@ return async function handler(req, res) {
   if (!ownedTask && !ownershipError && pollingUrl) {
     const result = await ownershipDb
       .from('generation_tasks')
-      .select('id,user_id,api_task_id,polling_url,api_provider,settings,status,output_url,watermarked_url')
+      .select('id,user_id,model,mode,credit_cost,api_task_id,polling_url,api_provider,settings,status,output_url,watermarked_url')
       .eq('user_id', auth.user.id)
       .eq('polling_url', pollingUrl)
       .order('created_at', { ascending: false })
@@ -980,6 +1048,12 @@ return async function handler(req, res) {
   const outputAccess = typeof ownedTask.settings?.watermark_required === 'boolean'
     ? null : await readSubscriptionAccess(ownershipDb, auth.user.id);
   const requiresWatermark = taskRequiresWatermark(ownedTask, outputAccess);
+  const target26 = isSeedance26(ownedTask) ? ownedTask : null;
+  if (target26 && (!seedance26Tracking(target26) || typeof target26.settings?.watermark_required !== 'boolean')) return res.status(503).json({ok:false,error:'state_unavailable'});
+  if (target26 && !['queued','processing'].includes(ownedTask.status)) {
+    const result = await seedance26SavedResponse(ownershipDb, target26, requiresWatermark);
+    return res.status(result.status).json(result.body);
+  }
   if (ownedTask.status === 'completed') {
     const savedUrl = requiresWatermark ? validWatermarkUrl(ownedTask.watermarked_url || '')
       : (ownedTask.output_url || ownedTask.watermarked_url || '');
@@ -1031,8 +1105,13 @@ return async function handler(req, res) {
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch (_) { data = text; }
 
-    const jobStatus = normalizeStatus(data);
-    const foundVideoUrl = findVideoUrl(data);
+    if (target26 && (!response.ok || !seedance26ResultMatches(target26, data))) {
+      return res.status(200).json(seedance26Waiting(target26));
+    }
+    const jobStatus = target26 ? String(data.data.status || '').toLowerCase() : normalizeStatus(data);
+    const foundVideoUrl = target26
+      ? (isCompletedStatus(jobStatus, 'wavespeed') ? seedance26Output(data) : null)
+      : findVideoUrl(data);
     const resolvedJobId = effectiveJobId({ jobId, pollingUrl, rawVideoUrl: foundVideoUrl });
     const fallbackContentUrl = provider === 'openrouter' && !foundVideoUrl && isCompletedStatus(jobStatus, provider)
       ? openRouterContentUrl(resolvedJobId)
@@ -1045,7 +1124,7 @@ return async function handler(req, res) {
     if (isCompletedStatus(jobStatus, provider)) {
       const dbCheck = dbClient();
       if (dbCheck) {
-        const { data: task } = await dbCheck.from('generation_tasks').select('output_url').eq('api_task_id', resolvedJobId).maybeSingle();
+        const { data: task } = await exactSeedance26Query(dbCheck.from('generation_tasks').select('output_url').eq('api_task_id', resolvedJobId), target26).maybeSingle();
         if (task?.output_url && isSupabasePublicUrl(task.output_url)) {
           const publicCheck = await verifyPublicObject(task.output_url);
           if (publicCheck.ok) {
@@ -1201,7 +1280,7 @@ return async function handler(req, res) {
     }
     // ---- End recoverable-failure grace period ----
 
-    const done = Boolean(videoUrl);
+    const done = Boolean(videoUrl) && (!target26 || seedance26PublicVideo(videoUrl) || requiresWatermark);
 
     // Settle final credits on successful completion (once, via atomic task claim).
     // For free-plan users, completion is now gated behind a successful watermark
@@ -1219,7 +1298,7 @@ return async function handler(req, res) {
     if (done) {
       if (!isFreeUser) {
         // Paid path: unchanged — complete immediately, no watermark attempt.
-        finalCreditsResult = await processFinalCredits(dbClient(), resolvedJobId, costUsd, videoUrl).catch(() => null);
+        finalCreditsResult = await processFinalCredits(dbClient(), resolvedJobId, costUsd, videoUrl, null, target26).catch(() => null);
       } else {
         // Free path: attempt watermark BEFORE marking the task completed.
         let wmSuccessUrl = null;
@@ -1257,15 +1336,16 @@ return async function handler(req, res) {
 
         if (wmSuccessUrl) {
           responseVideoUrl = wmSuccessUrl;
-          finalCreditsResult = await processFinalCredits(dbClient(), resolvedJobId, costUsd, videoUrl, wmSuccessUrl).catch(() => null);
+          finalCreditsResult = await processFinalCredits(dbClient(), resolvedJobId, costUsd, videoUrl, wmSuccessUrl, target26).catch(() => null);
           if (!finalCreditsResult) {
+            if (target26) { const result=await seedance26SavedResponse(ownershipDb,target26,requiresWatermark); return res.status(result.status).json(result.body); }
             // Another poll/refund or an unavailable DB must never fall back
             // to the unwatermarked source. Re-read the owned task next poll.
             return res.status(200).json({ ok: true, done: false, jobStatus: 'processing', jobId: resolvedJobId, watermarkPending: true });
           }
           if (finalCreditsResult) {
             const dbWm = dbClient();
-            if (dbWm) {
+            if (dbWm && !target26) {
               await dbWm.from('generation_tasks').update(
                 { watermarked_url: wmSuccessUrl, updated_at: new Date().toISOString() }
               ).eq('api_task_id', resolvedJobId);
@@ -1277,10 +1357,10 @@ return async function handler(req, res) {
           // (separate settings.watermark_wait counter) before giving up and refunding.
           const dbWmWait = dbClient();
           let waitResult = { state: 'db_error' };
-          if (dbWmWait) waitResult = await recordWatermarkWait(dbWmWait, resolvedJobId, wmError).catch(() => ({ state: 'db_error' }));
+          if (dbWmWait) waitResult = await recordWatermarkWait(dbWmWait, resolvedJobId, wmError, target26).catch(() => ({ state: 'db_error' }));
 
           if (waitResult.state === 'ok' && isResultWaitExpired(waitResult.wait)) {
-            await processRefundIfNeeded(dbClient(), resolvedJobId, 'failed', `watermark-failed:${String(wmError).slice(0, 150)}`).catch(() => {});
+            await processRefundIfNeeded(dbClient(), resolvedJobId, 'failed', `watermark-failed:${String(wmError).slice(0, 150)}`, target26).catch(() => {});
             let refunded = false;
             const dbVerify = dbClient();
             if (dbVerify) {
@@ -1315,6 +1395,7 @@ return async function handler(req, res) {
       }
     }
 
+    if (watermarkFailure && target26) { const result=await seedance26SavedResponse(ownershipDb,target26,requiresWatermark); return res.status(result.status).json(result.body); }
     if (watermarkFailure) {
       return res.status(200).json({
         ok: false,
@@ -1358,7 +1439,7 @@ return async function handler(req, res) {
     let terminalFailureRefund = null;
     if (response.ok && isFailedStatus(jobStatus, provider) && !done) {
       const orErrorMsg = (data && typeof data === 'object') ? (data.error || data.message || JSON.stringify(data).slice(0, 200)) : String(data || '').slice(0, 200);
-      terminalFailureRefund = await processRefundIfNeeded(dbClient(), resolvedJobId, 'failed', orErrorMsg)
+      terminalFailureRefund = await processRefundIfNeeded(dbClient(), resolvedJobId, 'failed', orErrorMsg, target26)
         .catch(() => ({ confirmed: false, refunded: false }));
     }
 
@@ -1370,6 +1451,7 @@ return async function handler(req, res) {
     // response.data.status), so only the status fields the client's `failed()`
     // helper depends on are preserved; everything else, including any URL, is
     // dropped. Paid-plan responses are returned exactly as before.
+    if (target26) { const result=await seedance26SavedResponse(ownershipDb,target26,requiresWatermark); return res.status(result.status).json(result.body); }
     const responseStorage = storage ? { ...storage, rawVideoUrl, usedFallbackContentUrl: Boolean(fallbackContentUrl) } : null;
     const responseData = data;
     const shouldMaskRawUrls = isFreeUser;
@@ -1396,7 +1478,7 @@ return async function handler(req, res) {
       checkedAt: new Date().toISOString()
     });
   } catch (error) {
-    return res.status(500).json({ ok: false, error: requiresWatermark ? 'status_lookup_failed' : (error?.message || 'Unknown error'), statusUrl, checkedAt: new Date().toISOString() });
+    return res.status(500).json({ ok: false, error: (requiresWatermark || target26) ? 'status_lookup_failed' : (error?.message || 'Unknown error'), statusUrl, checkedAt: new Date().toISOString() });
   }
 };
 
@@ -1408,6 +1490,7 @@ module.exports = createHandler();
 module.exports.createHandler = createHandler;
 
 module.exports._reconcileHelpers = {
+  seedance26Tracking, seedance26ResultMatches, seedance26Output, seedance26PublicVideo,
   cleanupWatermarkInput,
   finishLegacyWatermark,
   findVideoUrl,

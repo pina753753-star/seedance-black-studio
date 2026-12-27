@@ -1,5 +1,5 @@
 const coreHandler = require('./_lib/seedance-start.js');
-const { SEEDANCE_26_MODEL } = require('./_lib/seedance26-start-policy');
+const { isSeedance26Model } = require('./_lib/seedance26-start-policy');
 
 const { KLING45_MODEL } = require('./_lib/kling45-preview');
 
@@ -37,7 +37,7 @@ return async function handler(req, res) {
 
   const body = jsonBody(req);
   // The 2.6 pilot is deliberately not advertised in the legacy allowed-model list.
-  const model = body.model === SEEDANCE_26_MODEL ? SEEDANCE_26_MODEL : normalizeModel(body.model);
+  const model = isSeedance26Model(body.model) ? body.model : normalizeModel(body.model);
   if (!model) {
     return res.status(400).json({
       ok: false,

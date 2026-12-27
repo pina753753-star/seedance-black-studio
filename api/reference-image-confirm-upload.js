@@ -177,7 +177,7 @@ module.exports = async function handler(req, res) {
     }
 
     const filename = path.split('/').pop() || `reference-${Date.now()}.jpg`;
-    const targetPrefix = body.model === 'bytedance/seedance-2.6' ? seedance26OwnerPrefix(auth.user.id) : 'seedance/';
+    const targetPrefix = ['bytedance/seedance-2.6','bytedance/seedance-2.6-flash'].includes(body.model) ? seedance26OwnerPrefix(auth.user.id) : 'seedance/';
     const targetPath = `${targetPrefix}${Date.now()}-${Math.random().toString(36).slice(2)}-${filename}`;
 
     const { error: uploadError } = await supabase.storage

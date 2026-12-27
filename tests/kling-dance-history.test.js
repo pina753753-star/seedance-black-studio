@@ -64,10 +64,10 @@ test('saved provider model is allowlisted only for a consistent WaveSpeed Kling 
 
 test('pending API exposes the same safe identity fields and no full settings',async()=>{
  const rows=[task('k',{dance_method:'kling_v3_motion_control',provider_model:'kwaivgi/kling-v3.0-pro/motion-control',secret:'never expose'}),task('normal',{}),task('unknown',{dance_method:'kling_v3_motion_control',provider_model:'unknown'})];
- const chain={select(){return this},update(){return this},eq(){return this},in(){return this},lt(){return this},gte(){return this},order(){return this},limit:async()=>({data:rows,error:null})};
+ const chain={select(){return this},update(){return this},eq(){return this},in(){return this},lt(){return this},gte(){return this},or(){return this},order(){return this},limit:async()=>({data:rows,error:null})};
  const client={from:()=>chain,auth:{getUser:async()=>({data:{user:{id:'u1'}}})}};
  const filename=path.resolve(__dirname,'../api/pending-tasks.js'),mod={exports:{}};
- vm.runInNewContext(fs.readFileSync(filename,'utf8'),{module:mod,require:()=>({createClient:()=>client}),process:{env:{SUPABASE_SERVICE_ROLE_KEY:'mock'}},console},{filename});
+ vm.runInNewContext(fs.readFileSync(filename,'utf8'),{module:mod,require:k=>k==='./_lib/seedance26-reconcile'?require('../api/_lib/seedance26-reconcile'):({createClient:()=>client}),process:{env:{SUPABASE_SERVICE_ROLE_KEY:'mock'}},console},{filename});
  const res={status(c){this.code=c;return this},json(b){this.body=b;return this}};
  await mod.exports({method:'GET',headers:{authorization:'Bearer mock'}},res);
  assert.equal(res.code,200);assert.equal(res.body.tasks[0].provider_model,'kwaivgi/kling-v3.0-pro/motion-control');

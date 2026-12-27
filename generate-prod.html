@@ -82,6 +82,7 @@
 <p id="kling40TextNotice" hidden></p>
 <div id="seedance26Controls" hidden>
   <p id="seedance26Hint" role="status"></p>
+  <p id="seedance26Policy">無料クレジットは利用できません。720pは対象の購入・サブスククレジットで利用できます。1080p・4Kは有効なサブスク限定です。</p>
   <p id="seedance26QuoteNotice" role="status"></p>
   <label><input id="seedance26Audio" type="checkbox" checked> 音声をつける</label>
   <label id="seedance26LastWrap" hidden>終了画像（任意）<input id="seedance26Last" type="file" accept="image/png,image/jpeg,image/webp"></label>
@@ -383,14 +384,15 @@ function clearAcceptedGenerationInputs(submission){
   if(submission.referenceDanceId&&typeof referenceDanceAsset!=='undefined'&&referenceDanceAsset?.id===submission.referenceDanceId){referenceDanceAsset=null;if($('danceFile'))$('danceFile').value='';syncReferenceDanceUi()}
   if(imagesCleared||submission.mode==='text_to_video')renderAssets();
 }
-const SEEDANCE26_MODEL='bytedance/seedance-2.6';
-let seedance26Available=false, seedance26Price=null, seedance26QuoteLoading=false, seedance26LastAsset=null;
-function seedance26Selected(){return $('model')?.value===SEEDANCE26_MODEL;}
+const SEEDANCE26_MODEL='bytedance/seedance-2.6',SEEDANCE26_FLASH_MODEL='bytedance/seedance-2.6-flash';
+function isSeedance26Model(model){return model===SEEDANCE26_MODEL||model===SEEDANCE26_FLASH_MODEL;}
+let seedance26Available=false,seedance26FlashAvailable=false, seedance26Price=null, seedance26QuoteLoading=false, seedance26LastAsset=null, seedance26NoticeKey=null;
+function seedance26Selected(){return isSeedance26Model($('model')?.value);}
 function seedance26Snapshot(){
   const duration=Number($('duration').value),resolution=$('resolution').value,prompt=$('prompt').value;
   if(!seedance26Selected()||sbLocked||!prompt.trim()||!Number.isInteger(duration)||duration<4||duration>30||
-     !['720p','1080p','4k'].includes(resolution))return null;
-  const request={model:SEEDANCE26_MODEL,mode,prompt,duration,resolution,generate_audio:$('seedance26Audio').checked};
+     !($('model').value===SEEDANCE26_FLASH_MODEL?['480p','720p','1080p']:['720p','1080p','4k']).includes(resolution))return null;
+  const request={model:$('model').value,mode,prompt,duration,resolution,generate_audio:$('seedance26Audio').checked};
   if(mode==='image_to_video'){
     if(imgAsset?.status!=='completed'||!imgAsset?.url||seedance26LastAsset&&seedance26LastAsset.status!=='completed')return null;
     request.first_frame_url=imgAsset.url;
@@ -410,12 +412,28 @@ function seedance26CurrentPrice(){
 }
 function syncSeedance26Option(){
   const select=$('model');
-  const allowed=seedance26Available&&!sbLocked&&['text_to_video','image_to_video','reference_to_video'].includes(mode);
-  let option=Array.from(select.options).find(o=>o.value===SEEDANCE26_MODEL);
-  if(allowed&&!option){option=new Option('Seedance 2.6',SEEDANCE26_MODEL);select.append(option);}
-  if(!allowed&&option){if(seedance26Selected())select.value='bytedance/seedance-2.0';option.remove();}
+  for(const [model,label,available] of [[SEEDANCE26_MODEL,'Seedance 2.6',seedance26Available],[SEEDANCE26_FLASH_MODEL,'Seedance 2.6 Flash',seedance26FlashAvailable]]){
+    const allowed=available&&!sbLocked&&['text_to_video','image_to_video','reference_to_video'].includes(mode);
+    let option=Array.from(select.options).find(o=>o.value===model);
+    if(allowed&&!option){option=new Option(label,model);select.append(option);}
+    if(!allowed&&option){if(select.value===model)select.value='bytedance/seedance-2.0';option.remove();}
+  }
+}
+function seedance26QuoteErrorMessage(error){
+  if(error==='seedance26_upload_required')return '画像をSeedance 2.6で添付し直してください。';
+  if(error==='seedance26_credits_required')return 'Seedance 2.6には無料クレジットを使えません。利用できる有料クレジットが確認できませんでした。必要数が確認できるまでは購入をお待ちください。';
+  if(error==='seedance26_subscription_required')return '1080p・4Kは有効なサブスク限定です。クレジット購入だけでは利用できません。720pまたはプランをご確認ください。';
+  if(error==='seedance26_account_check_required')return 'アカウントまたはお支払い状況の確認が必要です。追加購入の前にご確認ください。';
+  return '見積もりを確認できませんでした。';
+}
+function setSeedance26QuoteNotice(key,text){
+  if(key!==JSON.stringify(seedance26Snapshot()))return;
+  seedance26NoticeKey=key;$('seedance26QuoteNotice').textContent=text;
 }
 function syncSeedance26Controls(){
+  if(seedance26NoticeKey!==null&&seedance26NoticeKey!==JSON.stringify(seedance26Snapshot())){
+    seedance26NoticeKey=null;$('seedance26QuoteNotice').textContent='';
+  }
   const on=seedance26Selected();$('seedance26Controls').hidden=!on;
   $('seedance26LastWrap').hidden=!on||mode!=='image_to_video';
   $('seedance26LastRemove').hidden=!on||mode!=='image_to_video'||!seedance26LastAsset;
@@ -480,7 +498,7 @@ async function loadKling45Preview(){
     const response=await fetch('/api/seedance-start',{cache:'no-store'});
     if(!response.ok)return;
     const configs=await response.json();
-    seedance26Available=configs?.seedance26?.visible===true;
+    seedance26Available=configs?.seedance26?.visible===true;seedance26FlashAvailable=configs?.seedance26Flash?.visible===true;
     const config=configs?.kling45;const rates=config?.creditsPerSecond;
     if(rates&&['480p','1080p'].every(r=>Number.isSafeInteger(rates[r])&&rates[r]>0&&rates[r]*45<=100000)){
       kling45Rates=rates;kling45ViewOnly=config.viewOnly===true;
@@ -532,7 +550,7 @@ function seedance20Right480Credits(model,resolution,mode,duration,aspectRatio='9
 }
 
 function creditEstimate(){const duration=Number($('duration')?.value||5);const resolution=$('resolution')?.value||'720p';const model=$('model')?.value||'bytedance/seedance-2.0-fast';
-  if(model===SEEDANCE26_MODEL)return seedance26CurrentPrice()?.credits??null;
+  if(isSeedance26Model(model))return seedance26CurrentPrice()?.credits??null;
   if(model===KLING40_TEXT_MODEL)return window.flowvidKling40TextCredits(duration,resolution);
   if(isKling40ReferenceModel(model))return window.flowvidKling40ReferenceCredits(duration,resolution);
   if(model===KLING45_MODEL)return window.flowvidKling45Credits(duration,resolution);
@@ -575,8 +593,9 @@ function updateCreditUi(){
     }
     if(seedance26Selected()){
       const quote=seedance26CurrentPrice();
+      const short=Number.isSafeInteger(quote?.eligiblePaidCredits)&&quote.eligiblePaidCredits<quote.credits;
       btn.disabled=seedance26QuoteLoading||!seedance26Snapshot()||generationRequestInFlight||quote?.viewOnly===true;
-      btn.textContent=seedance26QuoteLoading?'見積もり中…':quote?.viewOnly?'画面確認用 ✦ '+quote.credits:quote?'作成する ✦ '+quote.credits:'消費クレジットを確認';
+      btn.textContent=seedance26QuoteLoading?'見積もり中…':quote?.viewOnly?'画面確認用 ✦ '+quote.credits:short?'有料残高を再確認':quote?'作成する ✦ '+quote.credits:'消費クレジットを確認';
       syncSeedance26Controls();
     }else if(isKling40&&kling40ReferenceViewOnly){btn.disabled=true;btn.textContent='画面確認用 ✦ '+c;}
     else if(isKling40Text&&(kling40TextViewOnly||c===null)){btn.disabled=true;btn.textContent=kling40TextViewOnly?'画面確認用 ✦ '+c:'設定をご確認ください';}
@@ -599,7 +618,7 @@ function ensureGenerationModelOptions(){
   [['aspect','4:3','4:3'],['aspect','3:4','3:4'],['aspect','21:9','21:9 ワイド'],['sbAspect','4:3','4:3'],['sbAspect','3:4','3:4'],['sbAspect','21:9','21:9 ワイド']].forEach(args=>add(...args));
 }
 function syncSelectModelCapabilities(modelId,durationId,resolutionId,aspectId){
-  const is26=modelId===SEEDANCE26_MODEL;
+  const is26=isSeedance26Model(modelId);
   const is25=isSeedance25Model(modelId);
   const isTurbo=modelId===SEEDANCE_25_TURBO_MODEL;
   const danceForm=LEGACY_REFERENCE_DANCE_ENABLED&&resolutionId==='resolution'&&!sbLocked&&mode==='reference_to_video';
@@ -642,10 +661,11 @@ function syncComboWarning(){syncSeedance26Option();syncKling45ModelOption();sync
   const res26=$('resolution');
   let four=Array.from(res26.options).find(o=>o.value==='4k');
   if(seedance26Selected()){
-    if(!four){four=new Option('4K','4k');res26.append(four);}
-    four.disabled=!resolution1080Access;
+    const flash=mo===SEEDANCE26_FLASH_MODEL;
+    if(flash){if(four){const selected=res26.value==='4k';four.remove();if(selected){res26.value='';seedance26NoticeKey=null;$('seedance26QuoteNotice').textContent='Flashは4K非対応です。解像度を選んでください。';}}}
+    else{if(!four){four=new Option('4K','4k');res26.append(four);}four.disabled=!resolution1080Access;}
     const low=Array.from(res26.options).find(o=>o.value==='480p');
-    if(low){if(res26.value==='480p'){$('seedance26QuoteNotice').textContent='480pは非対応です。解像度を選んでから見積もりしてください。';res26.value='';}low.disabled=true;low.hidden=true;}
+    if(low){if(!flash&&res26.value==='480p'){seedance26NoticeKey=null;$('seedance26QuoteNotice').textContent='通常版は480p非対応です。解像度を選んでから見積もりしてください。';res26.value='';}low.disabled=!flash;low.hidden=!flash;}
   }else if(four){four.remove();}
   syncSeedance26Controls();
 const isFastLite=mo==='bytedance/seedance-2.0-fast'||mo==='bytedance/seedance-2.0-lite';const isStandard=mo===SEEDANCE_25_STANDARD_MODEL;const isRefMode=mode==='reference_to_video';const resEl=$('resolution');if(resEl){const opt1080=Array.from(resEl.options).find(o=>o.value==='1080p');if(opt1080)opt1080.disabled=(!resolution1080Access&&!preview&&!referencePreview)||isStandard||mo==='bytedance/seedance-2.0-fast'||(isFastLite&&isRefMode);}const el=$('comboWarning');if(!el)return;const blocked=isComboBlocked();if(blocked){el.textContent='このモデルとリファレンスモードでは1080pを利用できません。';el.style.display='block';}else el.style.display='none';}
@@ -956,7 +976,7 @@ async function uploadOneAsset(asset,token,syncReferenceState=true){
 
     let confirmRes,confirmData=null;
     try{
-      confirmRes=await fetch('/api/reference-image-confirm-upload',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify({path:urlData.path,...(uploadModel===SEEDANCE26_MODEL?{model:uploadModel}:{})})});
+      confirmRes=await fetch('/api/reference-image-confirm-upload',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify({path:urlData.path,...(isSeedance26Model(uploadModel)?{model:uploadModel}:{})})});
     }catch(_){asset.status='failed';asset.error='通信エラーが発生しました';return}
     try{confirmData=await confirmRes.json()}catch(_){confirmData=null}
     if(!confirmRes.ok||!confirmData||!confirmData.ok||!(confirmData.publicUrl||confirmData.url)){
@@ -1139,7 +1159,7 @@ function removeReferenceDance(){if(['uploading','checking'].includes(referenceDa
 async function getBalance(){try{const cfg=window.FLOWVID_AUTH||{};if(!window.supabase||!cfg.supabaseUrl||!cfg.supabaseAnonKey)return null;if(!window.__flowvidUserClient){window.__flowvidUserClient=window.supabase.createClient(cfg.supabaseUrl,cfg.supabaseAnonKey)}const{data:sd}=await window.__flowvidUserClient.auth.getSession();const user=sd?.session?.user;if(!user)return null;const{data}=await window.__flowvidUserClient.from('credit_balances').select('free_credits,subscription_credits,purchased_credits').eq('user_id',user.id).maybeSingle();return Number(data?.free_credits||0)+Number(data?.subscription_credits||0)+Number(data?.purchased_credits||0)}catch(_){return null}}
 
 function showCreditCostChanged(was,now){const el=$('creditStatus');if(!el)return;el.innerHTML='<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px"><div style="color:#fca5a5;font-weight:800;font-size:15px">消費クレジットが変わりました</div><button type="button" onclick="hideCreditStatus()" aria-label="閉じる" style="background:none;border:none;color:#9ca3af;font-size:20px;line-height:1;cursor:pointer;padding:0 4px;flex-shrink:0">×</button></div><div style="color:#d1d5db;font-size:13px;line-height:1.9">表示していた金額: '+was+' cr<br>現在の金額: '+now+' cr<br>生成は開始していません。クレジットも消費していません。ページを再読み込みして最新の金額を確認してから、もう一度お試しください。</div><button type="button" onclick="location.reload()" style="margin-top:12px;background:linear-gradient(90deg,#eee8ff,#8ed8ff);color:#050506;border:none;border-radius:12px;padding:10px 18px;font-weight:800;font-size:14px;cursor:pointer">再読み込みして確認</button>';el.style.display='block';setTimeout(()=>el.scrollIntoView({behavior:'smooth',block:'nearest'}),50)}
-function showCreditShortage(needed,balance){const el=$('creditStatus');if(!el)return;const shortage=needed-balance;el.innerHTML='<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px"><div style="color:#fca5a5;font-weight:800;font-size:15px">クレジットが足りません</div><button type="button" onclick="hideCreditStatus()" aria-label="閉じる" style="background:none;border:none;color:#9ca3af;font-size:20px;line-height:1;cursor:pointer;padding:0 4px;flex-shrink:0">×</button></div><div style="color:#d1d5db;font-size:13px;line-height:1.9;margin-bottom:12px">必要: '+needed+' cr<br>現在: '+balance+' cr<br>不足: '+shortage+' cr</div><a href="./pricing.html#credit" style="display:inline-block;background:linear-gradient(90deg,#eee8ff,#8ed8ff);color:#050506;border-radius:12px;padding:10px 18px;font-weight:800;text-decoration:none;font-size:14px">クレジットを購入 →</a>';el.style.display='block';setTimeout(()=>el.scrollIntoView({behavior:'smooth',block:'nearest'}),50)}
+function showCreditShortage(needed,balance,paidOnly=false){const el=$('creditStatus');if(!el)return;const shortage=needed-balance;el.innerHTML='<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px"><div style="color:#fca5a5;font-weight:800;font-size:15px">クレジットが足りません</div><button type="button" onclick="hideCreditStatus()" aria-label="閉じる" style="background:none;border:none;color:#9ca3af;font-size:20px;line-height:1;cursor:pointer;padding:0 4px;flex-shrink:0">×</button></div><div style="color:#d1d5db;font-size:13px;line-height:1.9;margin-bottom:12px">必要: '+needed+' cr<br>'+(paidOnly?'有料残高: ':'現在: ')+balance+' cr<br>不足: '+shortage+' cr</div><a href="./pricing.html#credit" style="display:inline-block;background:linear-gradient(90deg,#eee8ff,#8ed8ff);color:#050506;border-radius:12px;padding:10px 18px;font-weight:800;text-decoration:none;font-size:14px">クレジットを購入 →</a>';el.style.display='block';setTimeout(()=>el.scrollIntoView({behavior:'smooth',block:'nearest'}),50)}
 function showKlingInputChanged(){
   const el=$('creditStatus');if(!el)return;
   el.setAttribute('role','status');
@@ -1147,6 +1167,87 @@ function showKlingInputChanged(){
   el.style.display='block';
 }
 function hideCreditStatus(){const el=$('creditStatus');if(el)el.style.display='none'}
+
+// 2.6 only: retain one opaque request id before POST; no media, prompt or token saved here.
+const _s26RecoveryPollers=new Map();
+const s26Uuid=s=>typeof s==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(s);
+const s26Job=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
+function s26RecoveryKey(token){
+  try{const part=token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/');const sub=JSON.parse(atob(part)).sub;return s26Uuid(sub)?'flowvidSeedance26Request:'+sub:null}catch{return null}
+}
+function s26RequestIds(key){
+  try{const prefix=key+':',out=[];for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k?.startsWith(prefix)&&s26Uuid(k.slice(prefix.length)))out.push(k.slice(prefix.length));}return out;}
+  catch{return null}
+}
+function s26RememberRequest(key,id){try{const ids=s26RequestIds(key);if(!ids||ids.length)return false;const slot=key+':'+id;localStorage.setItem(slot,'1');return localStorage.getItem(slot)==='1'}catch{return false}}
+function s26ForgetRequest(key,id){try{if(key&&s26Uuid(id))localStorage.removeItem(key+':'+id)}catch{}}
+function s26RecoveryNotice(text){const el=$('creditStatus');if(el){el.textContent=text;el.setAttribute('role','status');el.style.display='block'}}
+function s26RecoveryCard(cardId,requestId,close){
+  if(!document.querySelector('[data-ptask-id="'+cardId+'"]'))_ptInsertCard({id:cardId,mode:'text_to_video',aspect_ratio:'9:16'});
+  const c=document.querySelector('[data-ptask-id="'+cardId+'"]'), f=c?.querySelector('[data-ptask-frame]');
+  if(!f)return;
+  _ptProgressStop(cardId);f.innerHTML='';
+  const wrap=document.createElement('div');wrap.style.cssText='padding:14px;text-align:center;line-height:1.6';
+  const msg=document.createElement('p');msg.setAttribute('role','status');msg.textContent='生成の受付状況を確認しています。再度作成せず、このままお待ちください。';wrap.appendChild(msg);
+  if(requestId&&close){const btn=document.createElement('button');btn.type='button';btn.textContent='受付確認を終了（未受付の場合のみ）';btn.onclick=close;wrap.appendChild(btn);}
+  f.appendChild(wrap);
+}
+function s26StartRecovery({key=null,requestId=null,taskId=null,cardId,closeOnStart=false,refusalNotice=null}){
+  const recoveryId=requestId?'request:'+requestId:'task:'+taskId;
+  if((!s26Uuid(requestId)&&!s26Uuid(taskId))||_s26RecoveryPollers.has(recoveryId))return;
+  let running=false,stopped=false,lastKey=key,currentCard=cardId;
+  const stop=()=>{stopped=true;clearInterval(_s26RecoveryPollers.get(recoveryId)?.timer);_s26RecoveryPollers.delete(recoveryId)};
+  const close=async()=>{await check(true)};
+  s26RecoveryCard(currentCard,requestId,close);
+  async function check(closing=false){
+    if(stopped||running)return;running=true;
+    try{
+      const token=await getToken();if(!token){_ptSetNet(currentCard,'auth');return;}
+      const owner=s26RecoveryKey(token);if(!owner||lastKey&&owner!==lastKey){stop();return;}lastKey=owner;
+      const ac=new AbortController(),timeout=setTimeout(()=>ac.abort(),20000);
+      let response,data;
+      try{
+        if(closing){
+          if(!requestId)return;
+          response=await fetch('/api/seedance26-request-state',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action:'close_if_unmapped',request_id:requestId}),signal:ac.signal});
+        }else{
+          response=await fetch('/api/seedance26-request-state?'+new URLSearchParams(requestId?{request_id:requestId}:{task_id:taskId}),{headers:{Authorization:'Bearer '+token},cache:'no-store',signal:ac.signal});
+        }
+        data=await response.json();
+      }finally{clearTimeout(timeout)}
+      if(stopped)return;
+      if(!response.ok||data?.ok!==true){_ptSetNet(currentCard,response?.status===401||response?.status===403?'auth':'transient');return;}
+      _ptSetNet(currentCard,null);
+      if(data.state==='closed'&&requestId){stop();s26ForgetRequest(lastKey,requestId);_ptRemove(currentCard);s26RecoveryNotice(refusalNotice||'受付されていなかったことを確認しました。クレジットは消費されていません。');updateCreditUi();return;}
+      if(data.state==='retired'&&requestId){stop();s26ForgetRequest(lastKey,requestId);_ptRemove(currentCard);s26RecoveryNotice('受付済みのタスクを確認できませんでした。履歴かサポートでご確認ください。');updateCreditUi();return;}
+      if(data.state==='unknown')return;
+      if(!s26Uuid(data.taskId)||taskId&&data.taskId!==taskId)return;
+      if(requestId)_s26RecoveryPollers.get('task:'+data.taskId)?.stop();
+      if(currentCard!==data.taskId){
+        if(document.querySelector('[data-ptask-id="'+data.taskId+'"]'))_ptRemove(currentCard);
+        else _ptUpdateCardId(currentCard,data.taskId);
+        currentCard=data.taskId;
+      }
+      if(data.state==='pending'){s26RecoveryCard(currentCard,null,null);return;}
+      if(data.state==='failed'){
+        stop();s26ForgetRequest(lastKey,requestId);_ptFail(currentCard,'生成を受け付けられなかったか、処理が終了しました。',data.refunded===true,data.noCharge===true);updateCreditUi();return;
+      }
+      if(data.state==='linked'&&s26Job(data.jobId)){
+        stop();s26ForgetRequest(lastKey,requestId);
+        // Restore the regular progress frame, then continue existing owned-job status.
+        const c=document.querySelector('[data-ptask-id="'+currentCard+'"]'),f=c?.querySelector('[data-ptask-frame]');
+        if(f)f.innerHTML='<div class="pt-stage"><span class="pt-stage-label" data-pt-label aria-live="polite">生成中</span><div class="pt-prog-track"><div class="pt-prog-fill" data-pt-fill style="width:10%"></div></div></div>';
+        _ptStartPoll({id:currentCard,api_task_id:data.jobId,polling_url:'https://api.wavespeed.ai/api/v3/predictions/'+encodeURIComponent(data.jobId)+'/result'});
+        updateCreditUi();
+      }
+    }catch{_ptSetNet(currentCard,'transient')}finally{running=false;}
+  }
+  _s26RecoveryPollers.set(recoveryId,{timer:setInterval(()=>check(),12000),stop});check(closeOnStart);
+}
+function s26RestoreRequest(token){
+ const key=s26RecoveryKey(token),ids=key&&s26RequestIds(key);
+ if(ids)for(const requestId of ids)s26StartRecovery({key,requestId,cardId:'req_'+requestId});
+}
 
 async function start(){
   if(isKling40ReferenceModel($('model')?.value)&&(kling40ReferenceViewOnly||!kling40ReferenceRates||sbLocked||mode!=='reference_to_video'))return;
@@ -1172,7 +1273,16 @@ async function start(){
   const snap26=seedance26Selected()?seedance26Snapshot():null;
   const key26=snap26?JSON.stringify(snap26):null;
   const token=await getToken();if(!token){location.href='./login.html';return}
+  const requestKey26=snap26?s26RecoveryKey(token):null;
+  if(snap26){
+    if(!requestKey26){s26RecoveryNotice('ログインの状態を確認できません。生成は開始していません。');updateCreditUi();return;}
+    const outstanding=s26RequestIds(requestKey26);
+    if(!outstanding){s26RecoveryNotice('受付情報を読み込めないため生成は開始していません。');updateCreditUi();return;}
+    if(outstanding.length){s26RestoreRequest(token);s26RecoveryNotice('前の生成の受付状況を確認中です。');updateCreditUi();return;}
+  }
   if(key26!==null?key26!==JSON.stringify(seedance26Snapshot()):seedance26Selected()){updateCreditUi();return;}
+  const priorQuote26=snap26?seedance26CurrentPrice():null;
+  if(Number.isSafeInteger(priorQuote26?.eligiblePaidCredits)&&priorQuote26.eligiblePaidCredits<priorQuote26.credits)seedance26Price=null;
   if(snap26&&!seedance26CurrentPrice()){
     if(seedance26QuoteLoading){updateCreditUi();return;}
     seedance26QuoteLoading=true;updateCreditUi();
@@ -1181,17 +1291,19 @@ async function start(){
       const quote=await response.json();
       if(key26!==JSON.stringify(seedance26Snapshot()))return;
       if(!response.ok||!Number.isSafeInteger(quote.credits)||quote.credits<=0||typeof quote.fingerprint!=='string'){
-        $('seedance26QuoteNotice').textContent=quote.error==='seedance26_upload_required'?'画像をSeedance 2.6で添付し直してください。':'見積もりを確認できませんでした。';return;
+        setSeedance26QuoteNotice(key26,seedance26QuoteErrorMessage(quote.error));return;
       }
-      seedance26Price={key:key26,credits:quote.credits,fingerprint:quote.fingerprint,viewOnly:quote.viewOnly===true};
-      $('seedance26QuoteNotice').textContent='消費クレジット：'+quote.credits;
-    }catch(_){$('seedance26QuoteNotice').textContent='見積もりの通信に失敗しました。';}
+      seedance26Price={key:key26,credits:quote.credits,fingerprint:quote.fingerprint,viewOnly:quote.viewOnly===true,eligiblePaidCredits:Number.isSafeInteger(quote.eligiblePaidCredits)&&quote.eligiblePaidCredits>=0?quote.eligiblePaidCredits:undefined};
+      if(Number.isSafeInteger(quote.eligiblePaidCredits)&&quote.eligiblePaidCredits>=0&&quote.eligiblePaidCredits<quote.credits){
+        setSeedance26QuoteNotice(key26,'必要 '+quote.credits+' cr／2.6に使える '+quote.eligiblePaidCredits+' cr／あと '+(quote.credits-quote.eligiblePaidCredits)+' cr。無料分は使えません。');
+      }else setSeedance26QuoteNotice(key26,'消費クレジット：'+quote.credits);
+    }catch(_){setSeedance26QuoteNotice(key26,'見積もりの通信に失敗しました。');}
     finally{seedance26QuoteLoading=false;updateCreditUi();}
     return;
   }
   const quote26=snap26?seedance26CurrentPrice():null;
-  if(quote26?.viewOnly){updateCreditUi();return;}
-  const c=updateCreditUi();const balance=await getBalance();
+  if(quote26?.viewOnly||Number.isSafeInteger(quote26?.eligiblePaidCredits)&&quote26.eligiblePaidCredits<quote26.credits){updateCreditUi();return;}
+  const c=updateCreditUi();const balance=snap26?null:await getBalance();
   if(key26!==null?(key26!==JSON.stringify(seedance26Snapshot())||quote26!==seedance26CurrentPrice()||generationRequestInFlight):seedance26Selected()){updateCreditUi();return;}
   const guardedKling=usesKlingPromptGuard();
   if((klingSelection!==null||guardedKling)&&generationRequestInFlight)return;
@@ -1203,9 +1315,14 @@ async function start(){
     updateCreditUi();return;
   }
   if(balance!==null&&balance<c){$('create').disabled=false;showCreditShortage(c,balance);return}
-  const tmpId='tmp_'+Date.now();_activePtId=tmpId;const uiMode=sbLocked?'storyboard':mode;
+  let clientRequest26=null;
+  if(snap26){
+    try{clientRequest26=crypto.randomUUID()}catch{}
+    if(!s26Uuid(clientRequest26)||!s26RememberRequest(requestKey26,clientRequest26)){s26RecoveryNotice('受付情報を保存できないため生成は開始していません。');updateCreditUi();return;}
+  }
+  const tmpId=clientRequest26?'req_'+clientRequest26:'tmp_'+Date.now();_activePtId=tmpId;const uiMode=sbLocked?'storyboard':mode;
   _ptInsertCard({id:tmpId,prompt,mode,ui_mode:uiMode,aspect_ratio:$('aspect')?.value||'9:16',duration_seconds:$('duration')?.value||'5',resolution:$('resolution')?.value||'720p',created_at:new Date().toISOString(),_sending:true});
-  const body=snap26?{...snap26,estimated_credits:quote26.credits,seedance26_quote_fingerprint:quote26.fingerprint}:{model:$('model').value,prompt,duration:$('duration').value,resolution:$('resolution').value,aspect_ratio:$('aspect').value,generate_audio:true,mode,estimated_credits:c};
+  const body=snap26?{...snap26,estimated_credits:quote26.credits,seedance26_quote_fingerprint:quote26.fingerprint,client_request_id:clientRequest26}:{model:$('model').value,prompt,duration:$('duration').value,resolution:$('resolution').value,aspect_ratio:$('aspect').value,generate_audio:true,mode,estimated_credits:c};
   if(!snap26){
   if(sbLocked)body.ui_origin='storyboard';
   if(REFERENCE_AUDIO_UI_ENABLED&&audioAsset?.status==='completed'){body.reference_audio_paths=[audioAsset.path];body.reference_audio_sync_mode=getReferenceAudioSyncMode()}
@@ -1217,18 +1334,31 @@ async function start(){
   generationRequestInFlight=true;syncReferenceAudioUi();syncReferenceDanceUi();
   try{
     const res=await fetch('/api/seedance-start',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify(body)});const data=await res.json();
+    if(snap26){
+      const directAccepted=res.ok&&s26Uuid(data.taskId)&&s26Job(data.jobId)&&data.pollingUrl==='https://api.wavespeed.ai/api/v3/predictions/'+encodeURIComponent(data.jobId)+'/result';
+      if(!directAccepted){
+        // Even non-2xx can follow a committed reserve; inspect exact owner request.
+        // For a known pre-reservation refusal show the reason without calling it a render failure.
+        const refused=!res.ok&&[400,402,403,409,429].includes(res.status);
+        const refusalNotice=refused?'生成前の確認：'+(res.status===402?'利用できる有料クレジットを再確認してください。':seedance26QuoteErrorMessage(data.error)):null;
+        if(refused){setSeedance26QuoteNotice(key26,refusalNotice);seedance26Price=null;}
+        s26StartRecovery({key:requestKey26,requestId:clientRequest26,cardId:tmpId,closeOnStart:refused,refusalNotice});_activePtId='';
+        return;
+      }
+      s26ForgetRequest(requestKey26,clientRequest26);
+    }
     if(res.status===401){$('create').disabled=false;_ptRemove(tmpId);_activePtId='';location.href='./login.html';return}
-    if(snap26&&res.status===409){seedance26Price=null;$('seedance26QuoteNotice').textContent=data?.message||'設定を確認してもう一度見積もりしてください。';}
+    if(snap26&&res.status===409){seedance26Price=null;setSeedance26QuoteNotice(key26,data?.message||'設定を確認してもう一度見積もりしてください。');}
     if(res.status===409&&data?.error==='credit_cost_changed'){$('create').disabled=false;_ptRemove(tmpId);_activePtId='';showCreditCostChanged(data.estimatedCredits||c,data.credits);return}
-    if(res.status===402){$('create').disabled=false;_ptRemove(tmpId);_activePtId='';const _bal=data?.balance!=null?data.balance:(await getBalance()??0);showCreditShortage(data?.required||c,_bal);return}
+    if(res.status===402){$('create').disabled=false;_ptRemove(tmpId);_activePtId='';if(snap26){seedance26Price=null;setSeedance26QuoteNotice(key26,'利用できる有料クレジットを再確認してください。');updateCreditUi();return}const _bal=data?.balance!=null?data.balance:(await getBalance()??0);showCreditShortage(data?.required||c,_bal);return}
     const jobId=data.jobId||extractJobId(data.response)||extractJobId(data)||'';const pollingUrl=data.pollingUrl||extractPollingUrl(data.response)||extractPollingUrl(data)||'';
     if(jobId)localStorage.setItem('flowvidLastSeedanceJobId',jobId);if(pollingUrl)localStorage.setItem('flowvidLastSeedancePollingUrl',pollingUrl);
     const realId=data.taskId||jobId||tmpId;if(realId!==tmpId){_ptUpdateCardId(tmpId,realId);_activePtId=realId;}$('create').disabled=false;
     if(!res.ok){const errMsg=(data?.message||data?.error)||('生成開始に失敗しました（'+res.status+'）');_ptFail(_activePtId,errMsg,data?.refunded===true);_activePtId='';return}
     if(!jobId&&!pollingUrl){_ptFail(_activePtId,'生成IDを取得できませんでした。しばらくしてからリロードしてください。',undefined);_activePtId='';return}
     _ptShowAccepted(realId);_ptStartPoll({id:realId,api_task_id:jobId,polling_url:pollingUrl,ui_mode:uiMode});clearAcceptedGenerationInputs(submission);if(snap26){seedance26Price=null;seedance26LastAsset=null;$('seedance26Last').value='';}loadPendingTasks();
-  }catch(e){$('create').disabled=false;_ptFail(_activePtId,'通信エラーが発生しました。もう一度お試しください。',undefined);_activePtId=''}
-  finally{generationRequestInFlight=false;syncReferenceAudioUi()}
+  }catch(e){$('create').disabled=false;if(snap26){s26StartRecovery({key:requestKey26,requestId:clientRequest26,cardId:tmpId});}else _ptFail(_activePtId,'通信エラーが発生しました。もう一度お試しください。',undefined);_activePtId=''}
+  finally{generationRequestInFlight=false;syncReferenceAudioUi();if(snap26)updateCreditUi()}
 }
 
 
@@ -1732,7 +1862,7 @@ function _ptShortDate(v){const d=v?new Date(v):null;if(!d||Number.isNaN(d.getTim
 const _modeLabel={reference_to_video:'リファレンス',image_to_video:'画像から動画',text_to_video:'テキストから動画',storyboard:'絵コンテ'};
 function _ptCard(task,isFailed){const CHIP='border:1px solid rgba(255,255,255,.1);border-radius:999px;padding:2px 7px;background:rgba(255,255,255,.04);font-size:11px;font-weight:700;color:#9ca3af';const CHIP_MODE='border:1px solid rgba(139,92,246,.4);border-radius:999px;padding:2px 7px;background:rgba(139,92,246,.18);font-size:11px;font-weight:700;color:#c4b5fd';const uiMode=task.ui_mode||task.mode;const motionLabel=window.flowvidMotionModelLabel?.(task)||'';const chips=['<span data-pt-model style="'+CHIP+'"'+(motionLabel?'':' hidden')+'>'+esc(motionLabel)+'</span>',uiMode?'<span style="'+CHIP_MODE+'">'+esc(_modeLabel[uiMode]||uiMode)+'</span>':'',task.aspect_ratio?'<span style="'+CHIP+'">'+esc(task.aspect_ratio)+'</span>':'',task.duration_seconds?'<span style="'+CHIP+'">'+task.duration_seconds+'秒</span>':'',task.resolution?'<span style="'+CHIP+'">'+esc(task.resolution)+'</span>':'',_ptShortDate(task.created_at)?'<span style="'+CHIP+'">'+_ptShortDate(task.created_at)+'</span>':''].filter(Boolean).join('');const arCss=String(task.aspect_ratio||'9:16').replace(':','/');const isStale=task._stale===true;const isSending=task._sending===true;const frameBg=(isFailed||isStale)?'background:rgba(251,113,133,.06)':'background:#050506';const frameInner=isStale?'<div style="display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;padding:0 14px"><span style="font-size:24px">⚠</span><span style="color:#fcd34d;font-weight:700;font-size:13px;line-height:1.5">生成が停止しました。<br>再読み込みしてください</span></div>':isFailed?'<div style="display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center"><span style="font-size:24px">⚠</span><span style="color:#fca5a5;font-weight:700;font-size:13px">生成に失敗しました</span></div>':isSending?'<div class="pt-stage"><span class="pt-stage-label" data-pt-label aria-live="polite">リクエスト送信中</span><div class="pt-prog-track"><div class="pt-prog-fill" data-pt-fill style="width:4%"></div></div></div>':'<div class="pt-stage"><span class="pt-stage-label" data-pt-label aria-live="polite">生成中</span><div class="pt-prog-track"><div class="pt-prog-fill" data-pt-fill style="width:10%"></div></div></div>';const promptEsc=esc(task.prompt||'');const promptSlice=esc((task.prompt||'').slice(0,200));const promptSection=task.prompt?'<div style="min-width:0;margin-top:10px"><div data-pt-prompt data-full-prompt="'+promptEsc+'" style="display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;color:#c8cad6;font-weight:700;line-height:1.4;font-size:14px;cursor:pointer;-webkit-user-select:none;user-select:none">'+promptSlice+'</div><div style="display:flex;gap:7px;margin-top:8px"><button type="button" class="fv-copy" data-prompt="'+promptEsc+'" style="height:36px;border:0;border-radius:10px;background:#1e2230;color:#b8bcc8;display:inline-flex;align-items:center;justify-content:center;gap:5px;font-size:12px;font-weight:700;padding:0 12px;cursor:pointer"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>コピー</button></div></div>':'';const taskId=esc(task.id||'');const taskIdRow='<div data-pt-id-label style="margin-top:8px;color:#777;font-size:11px;word-break:break-all">タスクID: '+taskId+'</div>';return '<article class="old" data-ptask-id="'+taskId+'" data-ptask-mode="'+esc(task.mode||'')+'" data-ptask-ui-mode="'+esc(uiMode||'')+'" data-ptask-aspect="'+esc(task.aspect_ratio||'')+'" data-ptask-dur="'+esc(String(task.duration_seconds||''))+'" data-ptask-res="'+esc(task.resolution||'')+'" style="padding:12px;border-radius:22px;background:#1b1e25;border:1px solid rgba(255,255,255,.08)"><div data-ptask-frame style="width:100%;'+frameBg+';border-radius:14px;overflow:hidden;display:flex;align-items:center;justify-content:center;aspect-ratio:'+arCss+';max-height:260px">'+frameInner+'</div>'+'<div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:8px">'+chips+'</div>'+taskIdRow+promptSection+'</article>'}
 function _ptRemove(taskId){_ptProgressStop(taskId);delete _ptProgressVals[taskId];_ptClearFailTimer(taskId);const c=document.querySelector('[data-ptask-id="'+taskId+'"]');if(c)c.remove();const l=$('pendingList');if(l&&!l.querySelector('[data-ptask-id]'))$('pendingSection').style.display='none'}
-function _ptFail(taskId,errMsg,refunded){_ptProgressStop(taskId);const c=document.querySelector('[data-ptask-id="'+taskId+'"]');if(!c)return;const f=c.querySelector('[data-ptask-frame]');if(f){const safeMsg=_ptSafeErrMsg(errMsg);const refundParagraph=refunded===true?'<p style="margin:4px 0 0;color:#86efac;font-size:12px;font-weight:700;line-height:1.5">クレジットは自動返金されました。<br>もう一度作成できます。</p><p style="margin:6px 0 0;color:#9ca3af;font-size:11px;line-height:1.5">同じ問題が繰り返し発生する場合は、<br>タスクIDを添えてサポートへお知らせください。</p>':'<p style="margin:6px 0 0;color:#9ca3af;font-size:12px;line-height:1.5">返金状況を確認できませんでした。<br>タスクIDを添えてサポートへお知らせください。</p>';f.style.background='rgba(251,113,133,.06)';f.innerHTML='<div style="display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;padding:10px 14px;width:100%;box-sizing:border-box"><span style="font-size:22px">⚠</span><span style="color:#fca5a5;font-weight:700;font-size:13px">生成に失敗しました</span>'+(safeMsg?'<span style="color:#9ca3af;font-size:11px;line-height:1.5;max-width:240px">'+esc(safeMsg)+'</span>':'')+refundParagraph+'<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;justify-content:center"><button type="button" data-pt-rerun style="height:34px;border:1px solid rgba(255,255,255,.14);border-radius:10px;background:#1e2230;color:#b8bcc8;font-size:12px;font-weight:700;padding:0 14px;cursor:pointer">↻ 再作成</button><button type="button" data-pt-copy-id style="height:34px;border:1px solid rgba(255,255,255,.14);border-radius:10px;background:#1e2230;color:#b8bcc8;font-size:12px;font-weight:700;padding:0 14px;cursor:pointer">タスクIDをコピー</button><button type="button" data-pt-close aria-label="閉じる" style="height:34px;border:1px solid rgba(255,255,255,.14);border-radius:10px;background:#1e2230;color:#b8bcc8;font-size:12px;font-weight:700;padding:0 14px;cursor:pointer">閉じる</button></div></div>';const btnRerun=f.querySelector('[data-pt-rerun]');if(btnRerun)btnRerun.onclick=()=>_ptRerun(c);const btnCopyId=f.querySelector('[data-pt-copy-id]');if(btnCopyId)btnCopyId.onclick=()=>{const id=c.getAttribute('data-ptask-id')||'';if(!id)return;(navigator.clipboard?.writeText(id)||Promise.reject()).then(()=>{btnCopyId.textContent='コピーしました';setTimeout(()=>{btnCopyId.textContent='タスクIDをコピー'},1500)}).catch(()=>{})};const btnClose=f.querySelector('[data-pt-close]');if(btnClose)btnClose.onclick=()=>_ptRemove(taskId);}_ptClearFailTimer(taskId);_ptFailTimers[taskId]=setTimeout(()=>{_ptRemove(taskId)},PT_FAIL_RETENTION_MS);}
+function _ptFail(taskId,errMsg,refunded,noCharge=false){_ptProgressStop(taskId);const c=document.querySelector('[data-ptask-id="'+taskId+'"]');if(!c)return;const f=c.querySelector('[data-ptask-frame]');if(f){const safeMsg=_ptSafeErrMsg(errMsg);const refundParagraph=noCharge===true?'<p style="color:#86efac;font-size:12px">クレジットは消費されていません。</p>':refunded===true?'<p style="margin:4px 0 0;color:#86efac;font-size:12px;font-weight:700;line-height:1.5">クレジットは自動返金されました。<br>もう一度作成できます。</p><p style="margin:6px 0 0;color:#9ca3af;font-size:11px;line-height:1.5">同じ問題が繰り返し発生する場合は、<br>タスクIDを添えてサポートへお知らせください。</p>':'<p style="margin:6px 0 0;color:#9ca3af;font-size:12px;line-height:1.5">返金状況を確認できませんでした。<br>タスクIDを添えてサポートへお知らせください。</p>';f.style.background='rgba(251,113,133,.06)';f.innerHTML='<div style="display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;padding:10px 14px;width:100%;box-sizing:border-box"><span style="font-size:22px">⚠</span><span style="color:#fca5a5;font-weight:700;font-size:13px">生成に失敗しました</span>'+(safeMsg?'<span style="color:#9ca3af;font-size:11px;line-height:1.5;max-width:240px">'+esc(safeMsg)+'</span>':'')+refundParagraph+'<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;justify-content:center"><button type="button" data-pt-rerun style="height:34px;border:1px solid rgba(255,255,255,.14);border-radius:10px;background:#1e2230;color:#b8bcc8;font-size:12px;font-weight:700;padding:0 14px;cursor:pointer">↻ 再作成</button><button type="button" data-pt-copy-id style="height:34px;border:1px solid rgba(255,255,255,.14);border-radius:10px;background:#1e2230;color:#b8bcc8;font-size:12px;font-weight:700;padding:0 14px;cursor:pointer">タスクIDをコピー</button><button type="button" data-pt-close aria-label="閉じる" style="height:34px;border:1px solid rgba(255,255,255,.14);border-radius:10px;background:#1e2230;color:#b8bcc8;font-size:12px;font-weight:700;padding:0 14px;cursor:pointer">閉じる</button></div></div>';const btnRerun=f.querySelector('[data-pt-rerun]');if(btnRerun)btnRerun.onclick=()=>_ptRerun(c);const btnCopyId=f.querySelector('[data-pt-copy-id]');if(btnCopyId)btnCopyId.onclick=()=>{const id=c.getAttribute('data-ptask-id')||'';if(!id)return;(navigator.clipboard?.writeText(id)||Promise.reject()).then(()=>{btnCopyId.textContent='コピーしました';setTimeout(()=>{btnCopyId.textContent='タスクIDをコピー'},1500)}).catch(()=>{})};const btnClose=f.querySelector('[data-pt-close]');if(btnClose)btnClose.onclick=()=>_ptRemove(taskId);}_ptClearFailTimer(taskId);_ptFailTimers[taskId]=setTimeout(()=>{_ptRemove(taskId)},PT_FAIL_RETENTION_MS);}
 function _ptComplete(taskId,videoUrl){_ptProgressStop(taskId);const c=document.querySelector('[data-ptask-id="'+taskId+'"]');const uiMode=c?.getAttribute('data-ptask-ui-mode')||'';const isStoryboard=uiMode==='storyboard';if(c){_ptProgressSet(taskId,100);const f=c.querySelector('[data-ptask-frame]');setTimeout(()=>{if(f){f.style.background='#000';f.innerHTML=isStoryboard?'<video controls playsinline preload="metadata" src="'+esc(videoUrl)+'" style="width:100%;height:100%;object-fit:contain;display:block"></video>':'<video muted playsinline preload="auto" src="'+esc(videoUrl)+'#t=0.2" style="width:100%;height:100%;object-fit:contain;display:block;pointer-events:none"></video>'}if($('pendingNotice'))$('pendingNotice').style.display='none';if(isStoryboard){c.setAttribute('data-pt-complete','true');if($('pendingTitle'))$('pendingTitle').textContent='生成完了';if(typeof window.flowvidLoadHistory==='function')window.flowvidLoadHistory('storyboard')}else{setTimeout(()=>{_ptRemove(taskId);if(typeof window.flowvidLoadHistory==='function')window.flowvidLoadHistory(mode)},1500)}},300)}else{if(typeof window.flowvidLoadHistory==='function')window.flowvidLoadHistory(mode==='storyboard'?'storyboard':mode)}}
 function _ptStartPoll(task){if(!_ptProgressTimers[task.id])_ptProgressStart(task.id,35);if(_pendingPollers[task.id])return;const pu=task.polling_url||(task.api_task_id?'https://openrouter.ai/api/v1/videos/'+encodeURIComponent(task.api_task_id):null);if(!pu){return;}
   const st=_ptPollState[task.id]=_ptPollState[task.id]||{busy:false,errs:0,skip:0};
@@ -1753,7 +1883,7 @@ function _ptStartPoll(task){if(!_ptProgressTimers[task.id])_ptProgressStart(task
     _ptSetNet(task.id,kind);
     st.skip=kind==='transient'?(st.errs>=6?3:st.errs>=3?1:0):9;
   }catch(_){st.errs++;_ptSetNet(task.id,'transient');st.skip=st.errs>=6?3:st.errs>=3?1:0}finally{st.busy=false}},12000)}
-async function loadPendingTasks(){const token=await getToken();if(!token)return;try{const r=await fetch('/api/pending-tasks',{headers:{'Authorization':'Bearer '+token}});if(!r.ok)return;const d=await r.json();const STALE_MS=30*60*1000;const MAX_AGE_MS=24*60*60*1000;const now=Date.now();const tasks=(d.tasks||[]).map(t=>{const ageMs=t.created_at?now-new Date(t.created_at).getTime():0;return{...t,_ageMs:ageMs,_stale:ageMs>STALE_MS&&!(t.api_provider==='wavespeed'&&t.polling_url&&(t.model===KLING45_MODEL||t.model===KLING40_REFERENCE_MODEL||t.model===KLING40_TEXT_MODEL))}}).filter(t=>t._ageMs<=MAX_AGE_MS);const list=$('pendingList');if(!list)return;if(mode==='video_edit'){$('pendingSection').style.display='none';return}if(!tasks.length){if(!list.querySelector('[data-ptask-id]'))$('pendingSection').style.display='none';return}$('pendingSection').style.display='block';if($('pendingTitle'))$('pendingTitle').textContent='生成中';const activeTasks=tasks.filter(t=>!t._stale);if(!activeTasks.length){if(!list.querySelector('[data-ptask-id]'))$('pendingSection').style.display='none';return}activeTasks.forEach(t=>{const card=document.querySelector('[data-ptask-id="'+t.id+'"]');const label=card?.querySelector('[data-pt-model]');if(label){const text=window.flowvidMotionModelLabel?.(t)||'';label.textContent=text;label.hidden=!text;}});const freshTasks=activeTasks.filter(t=>t.id!==_activePtId&&!document.querySelector('[data-ptask-id="'+t.id+'"]'));freshTasks.forEach(t=>{list.insertAdjacentHTML('beforeend',_ptCard(t,false));_ptStartPoll(t)});if(!list.querySelector('[data-ptask-id]'))$('pendingSection').style.display='none'}catch(_){}}
+async function loadPendingTasks(){const token=await getToken();if(!token)return;s26RestoreRequest(token);try{const r=await fetch('/api/pending-tasks',{headers:{'Authorization':'Bearer '+token}});if(!r.ok)return;const d=await r.json();const STALE_MS=30*60*1000;const MAX_AGE_MS=24*60*60*1000;const now=Date.now();const tasks=(d.tasks||[]).map(t=>{const ageMs=t.created_at?now-new Date(t.created_at).getTime():0;return{...t,_ageMs:ageMs,_stale:!isSeedance26Model(t.model)&&ageMs>STALE_MS&&!(t.api_provider==='wavespeed'&&t.polling_url&&(t.model===KLING45_MODEL||t.model===KLING40_REFERENCE_MODEL||t.model===KLING40_TEXT_MODEL||isSeedance26Model(t.model)))}}).filter(t=>isSeedance26Model(t.model)||t._ageMs<=MAX_AGE_MS);const list=$('pendingList');if(!list)return;if(mode==='video_edit'){$('pendingSection').style.display='none';return}if(!tasks.length){if(!list.querySelector('[data-ptask-id]'))$('pendingSection').style.display='none';return}$('pendingSection').style.display='block';if($('pendingTitle'))$('pendingTitle').textContent='生成中';const activeTasks=tasks.filter(t=>!t._stale);if(!activeTasks.length){if(!list.querySelector('[data-ptask-id]'))$('pendingSection').style.display='none';return}activeTasks.forEach(t=>{const card=document.querySelector('[data-ptask-id="'+t.id+'"]');const label=card?.querySelector('[data-pt-model]');if(label){const text=window.flowvidMotionModelLabel?.(t)||'';label.textContent=text;label.hidden=!text;}});const freshTasks=activeTasks.filter(t=>t.id!==_activePtId&&!document.querySelector('[data-ptask-id="'+t.id+'"]'));freshTasks.forEach(t=>{list.insertAdjacentHTML('beforeend',_ptCard(t,false));if(isSeedance26Model(t.model))s26StartRecovery({taskId:t.id,cardId:t.id});else _ptStartPoll(t)});if(!list.querySelector('[data-ptask-id]'))$('pendingSection').style.display='none'}catch(_){}}
 setTimeout(loadPendingTasks,1200);
 function _ptInsertCard(task){const list=$('pendingList');if(!list)return;list.querySelectorAll('[data-pt-complete="true"]').forEach(el=>el.remove());$('pendingSection').style.display='block';if($('pendingTitle'))$('pendingTitle').textContent='生成中';if($('pendingNotice'))$('pendingNotice').style.display='none';list.insertAdjacentHTML('afterbegin',_ptCard(task,false));_ptProgressStart(task.id,4);}
 function _ptUpdateCardId(oldId,newId){const c=document.querySelector('[data-ptask-id="'+oldId+'"]');if(!c)return;c.setAttribute('data-ptask-id',newId);const idLabel=c.querySelector('[data-pt-id-label]');if(idLabel)idLabel.textContent='タスクID: '+newId;_ptProgressTransfer(oldId,newId);const f=c.querySelector('[data-ptask-frame]');if(f){const lbl=f.querySelector('[data-pt-label]');if(lbl)lbl.textContent='生成中';const fill=f.querySelector('[data-pt-fill]');if(fill)fill.style.width=(_ptProgressVals[newId]||10)+'%';}}

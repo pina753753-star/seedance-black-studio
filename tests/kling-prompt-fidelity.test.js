@@ -56,7 +56,8 @@ function createHarness(model, mode, initialPrompt = prompt) {
       return { ok: true, status: 200, json: async () => ({ jobId: 'mock-id' }) };
     }
   });
-  vm.runInContext(helper + startFn, context);
+  const selector=source.slice(source.indexOf('const SEEDANCE26_MODEL='),source.indexOf('function seedance26Snapshot()'));
+  vm.runInContext(selector + helper + startFn, context);
   return { fields, context, requests, cards, messages, proceed: () => auth('fake-user-token') };
 }
 

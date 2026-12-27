@@ -23,6 +23,7 @@
 
 const { createClient } = require('@supabase/supabase-js');
 const { sweepWatermarkInputs } = require('./_lib/watermark-input-cleanup');
+const {isSeedance26Model,LEGACY_FILTER}=require('./_lib/seedance26-reconcile');
 
 const SUPABASE_URL = process.env.SUPABASE_URL || 'https://jflpjsdjmlkmkqfahxwy.supabase.co';
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
@@ -91,8 +92,9 @@ module.exports = async function handler(req, res) {
   try {
     const staleThresholdIso = new Date(Date.now() - STALE_THRESHOLD_MS).toISOString();
     const { data: staleTasks, error: fetchErr } = await db.from('generation_tasks')
-      .select('id,user_id,status,api_task_id,polling_url,created_at')
+      .select('id,user_id,model,status,api_task_id,polling_url,created_at')
       .eq('api_provider', 'openrouter')
+      .or(LEGACY_FILTER)
       .in('status', ['queued', 'processing'])
       .lt('created_at', staleThresholdIso)
       .order('created_at', { ascending: true })
@@ -106,6 +108,8 @@ module.exports = async function handler(req, res) {
     console.log(`[openrouter-reconcile] found ${(staleTasks || []).length} stale task(s) (>2h, queued/processing)`);
 
     for (const task of staleTasks || []) {
+      // A 2.6 preclaim row is handled only by its lock-aware dedicated RPC.
+      if(isSeedance26Model(task.model))continue;
       results.checked++;
       const reason = task.api_task_id
         ? 'openrouter task stale: no completion after 2h'

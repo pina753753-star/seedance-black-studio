@@ -8,7 +8,7 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'generate-prod.html'), 'utf8');
 const helperStart = source.indexOf('function clearAcceptedGenerationInputs(');
-const helperEnd = source.indexOf('const KLING45_MODEL=', helperStart);
+const helperEnd = source.indexOf('const SEEDANCE26_MODEL=', helperStart);
 const helperSource = source.slice(helperStart, helperEnd);
 
 function createHarness({ mode, prompt, draft, imgAsset = null, assets = [], sbLocked = false, storyboardImageUrl = '' }) {

@@ -16,6 +16,9 @@ async function quoteSeedance26(input,{apiKey,fetchImpl=globalThis.fetch}={}) {
     if (result?.code !== 200 || q?.model_id !== request.endpoint || q.currency !== 'USD' ||
         !Number.isFinite(q.price) || !Number.isFinite(q.discounted_price) ||
         q.price <= 0 || q.discounted_price < 0 || q.discounted_price > q.price) return {ok:false,error:'seedance26_quote_invalid'};
+    // This still-image-only adapter uses the published full-list floor for the exact input.
+    // A lower returned list may be a default/stale quote. Do not authorize a debit.
+    if (Math.round(q.price * 1e6) < request.listPriceUsdCents * 10000) return {ok:false,error:'seedance26_quote_invalid'};
     return {ok:true,model:q.model_id,usd:q.discounted_price,listUsd:q.price};
   } catch { return unavailable; }
 }

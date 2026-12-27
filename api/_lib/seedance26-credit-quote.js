@@ -12,7 +12,7 @@ async function priceSeedance26(input,policy,deps) {
   try { credits=calculatePinaSeedance26Credits(quote.listUsd); }
   catch (_) { return deny('seedance26_quote_invalid'); }
   if (credits > maxCredits) return deny('seedance26_quote_above_limit');
-  return {ok:true,credits};
+  return {ok:true,credits,...(deps?.includeProviderQuote === true ? {providerQuote:{model:quote.model,currency:'USD',listUsd:quote.listUsd,discountedUsd:quote.usd}} : {})};
 }
 async function verifySeedance26Credits(input,confirmedCredits,policy,deps) {
   if (!positive(confirmedCredits)) return deny('seedance26_confirmation_missing');

@@ -237,6 +237,7 @@ for (const model of [kling45, kling40Text, kling40Reference]) test(
   };
   const context = vm.createContext({
     KLING45_MODEL: kling45, KLING40_TEXT_MODEL: kling40Text, KLING40_REFERENCE_MODEL: kling40Reference,
+    SEEDANCE26_MODEL:'bytedance/seedance-2.6',SEEDANCE26_FLASH_MODEL:'bytedance/seedance-2.6-flash',s26RestoreRequest:()=>{},s26StartRecovery:()=>{throw Error('Unexpected 2.6 recovery for Kling')},
     _activePtId: null, mode: model===kling45?'image_to_video':model===kling40Text?'text_to_video':'reference_to_video',
     Date: class extends Date { static now() { return now; } },
     document: { querySelector: selector => added.has(selector.split('"')[1]) ? {} : null },
@@ -261,7 +262,7 @@ for (const model of [kling45, kling40Text, kling40Reference]) test(
   });
   const pollStart = source.indexOf('function _ptStartPoll(');
   const pollEnd = source.indexOf('async function loadPendingTasks(', pollStart);
-  vm.runInContext(source.slice(pollStart,pollEnd) + 'async ' + loadPendingTasks, context);
+  vm.runInContext(sliceFn('isSeedance26Model').split('\n')[0] + '\n' + source.slice(pollStart,pollEnd) + 'async ' + loadPendingTasks, context);
   await context.loadPendingTasks();
   await context.loadPendingTasks();
   assert.deepEqual([...added], ['m29','m30','m31','m40']);

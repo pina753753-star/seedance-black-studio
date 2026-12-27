@@ -1,0 +1,84 @@
+name: pina-vercel-ops.yml
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/pina-vercel-ops.yml]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: pina-vercel-ops
+  cancel-in-progress: false
+
+jobs:
+  read-only-check:
+    if: github.repository == 'pina753753-star/seedance-black-studio' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERCEL_TELEMETRY_DISABLED: '1'
+      VERCEL_PROJECT_ID: prj_vuiMAkfC0shY9waPwKUvUiABVcwH
+    steps:
+      - name: Prepare pinned CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -e 'if (+process.versions.node.split(".")[0] < 22) process.exit(1)'
+          npm install --global vercel@69.8.0
+          vercel --version
+      - name: Authenticate using GitHub OIDC
+        uses: vercel/authenticate-cli-action@1d60c0e74a487523ecfe0345df7d8045e187d70a
+        with:
+          team: team_3F0ueKVc7j6xNcnrUEREIsOl
+          audience: https://github.com/pina753753-star
+      - name: Verify read-only production deployment access
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          if ! vercel inspect https://www.pinastudio.jp --scope pina-s-projects --non-interactive --json >/dev/null 2>&1; then
+            echo 'Deployment inspection failed (raw response withheld).'
+            exit 1
+          fi
+          echo 'Pina Studio deployment inspection succeeded.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify runtime diagnostic access without exposing messages
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          out=$(mktemp)
+          trap 'rm -f "$out"' EXIT
+          if ! vercel logs runtime --project "$VERCEL_PROJECT_ID" --scope pina-s-projects --environment production --query 'pina_mcp_diagnostic' --since 30m --limit 100 --json --non-interactive >"$out" 2>/dev/null; then
+            echo 'Runtime diagnostic query failed (raw response withheld).'
+            exit 1
+          fi
+          node - "$out" <<'NODE'
+          const fs = require('node:fs');
+          try {
+            const lines = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n');
+            const rows = lines.map(line => JSON.parse(line));
+            const summary = rows.at(-1);
+            if (summary?.type !== 'summary' || !Number.isSafeInteger(summary.recordsReturned) || summary.recordsReturned < 0) throw Error();
+            const records = rows.slice(0, -1);
+            if (records.length !== summary.recordsReturned || records.some(row => row?.type !== 'log' || !row.data)) throw Error();
+            const categories = ['consent_origin_null', 'consent_origin_missing', 'consent_origin_mismatch', 'consent_details_missing', 'consent_finalize_result_missing', 'consent_finalize_result_failed', 'consent_finalize_response_failed', 'consent_response_failed'];
+            const counts = Object.fromEntries(categories.map(key => [key, 0]));
+            for (const record of records) {
+              const value = JSON.stringify(record.data);
+              for (const category of categories) if (value.includes(category)) counts[category]++;
+            }
+            const output = ['Runtime query succeeded; counts only.', `Matched returned records: ${records.length}`, ...categories.map(key => `${key}: ${counts[key]}`)];
+            if (summary.pagination?.hasMore) output.push('Additional pages exist; counts are partial.');
+            if (!Array.isArray(summary.excludedIntervals) || summary.excludedIntervals.length) output.push('Time coverage not confirmed; counts may be incomplete.');
+            if (records.length === 0) output.push('No matching records returned; not proof that no errors occurred.');
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, output.join('\n\n') + '\n');
+          } catch {
+            console.error('Unknown diagnostic response format; raw response withheld.');
+            process.exit(1);
+          }
+          NODE
