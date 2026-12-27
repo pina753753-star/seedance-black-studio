@@ -1082,3 +1082,7 @@ Supabase本番プロジェクト(`jflpjsdjmlkmkqfahxwy`, ap-northeast-1, ACTIVE_
 ### 2026-12-27 23:10 JST — Supabase保存上限変更（再検証開始）
 - らんの明示依頼と認証後、正規のSupabase管理画面でPinaのGlobal file size limitとreference-imagesのバケット制限のみ50→150MiBに変更。保存成功通知、SQLで157286400バイト・public/MIME設定不変。プラン・その他バケットは不変。
 - 既存の固定Preview・生成3フラグOFF限定の1回限りの検証フックを再追加。元の64MiB合成無音4Kを、提供元応答だけ模擬して実際のpersistVideoと公開ファイル再利用処理に通す。正確な固有パスのみ、SHA256全体照合、削除とリスト照合。実生成・残高・決済・履歴データを書き換えない。合格後はフックを解除する。
+
+### 2026-12-27 23:13 JST — 4K保存の実検証合格
+- Vercel Preview 37a40cd / dpl_7NzMXfEikwF5gVZ7sExo41z9zDT3 Ready。実ストレージ150MiB、合成4K 30秒64MiBの既存persistVideoによる保存・公開HEAD/GET、全SHA256一致、同一URL再利用成功、削除後リスト照合成功。SQLで両テストprefixの残存0件を確認。提供元生成/実決済/残高/ユーザー履歴は未変更。
+- 一時ビルドフックを除去し通常buildに戻す。保存上限のブロッカー解消。別途、本番DB移行、実アカウント認証/Previewから本番の動作確認とフラグ設定が残る。
