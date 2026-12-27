@@ -32,7 +32,7 @@ const path=require('node:path');
  });
  await page.goto('https://pina.test/generate-prod.html?mode=text_to_video');
  await page.waitForSelector('#model option[value="bytedance/seedance-2.6"]',{state:'attached',timeout:2500}).catch(e=>{throw new Error(e.message+' | '+errors.join('|'))});
- await page.locator('details.settings > summary').click();
+ await page.locator('details.settings').filter({has:page.locator('#model')}).locator('summary').click();
  await page.selectOption('#model','bytedance/seedance-2.6');
  await page.selectOption('#resolution','720p');
  await page.selectOption('#aspect','9:16');

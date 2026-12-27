@@ -1069,3 +1069,4 @@ Supabase本番プロジェクト(`jflpjsdjmlkmkqfahxwy`, ap-northeast-1, ACTIVE_
 - GitHub Actions e10cb9a（Ubuntu 24.04で固定）実PostgreSQL 17.6の隔離データベース35/35合格。別2接続で控除・受付・返還を同時実行し、各一回のみ、無料残高不変を確認。Chromium導入も成功したが操作試験は閉じた設定欄へのselect待ちで停止したため、実画面と同じ設定展開、合成ユーザーID形式、HTTPSのモックへテストを修正。実Pina認証を迂回する実装はしない。
 - WaveSpeed公式の通知署名仕様に基づく提供元シークレット取得経路を2.6限定で追加。明示フラグ・既存APIキー・サーバ内のみ、キーやシークレット値は出力しない。取得できなければ課金前に停止、通知は既存の署名と正確なGET再照合を維持。提供元が値を変更した際も短いキャッシュで対応。公開コールバックの不正なトークンではシークレット取得を行わない。既存モデルおよび静的秘密の経路は不変。
 - 対象単体40/40、隔離SQL/API35/35合格。Previewで提供元の署名取得権限のみ確認し、生成・実課金は一切しない。本番フラグとDBは未変更。
+- cc3119e / dpl_XARQmihBCXcCW9nNScW7TcyoUuMT の実Vercelログで SEEDANCE26_PROVIDER_WEBHOOK_SOURCE verified=true、Readyを確認。公式認証経路は値を表示せず成功。GitHub CIの実PostgreSQL 36/36（提供元シークレット経路含む）再合格、単体40/40。Chromiumで設定欄が2つあるためロケータをモデルselectがある欄だけに特定。再確認中。既存本番Storageはreference-images 50MiB、Proプランで別の動画用バケットには150MiBの実設定あり。長尺4Kの安全な保管容量確認を残す。本番未反映。

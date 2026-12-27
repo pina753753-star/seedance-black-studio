@@ -39,7 +39,7 @@ const html=fs.readFileSync(path.join(__dirname,'../generate-prod.html'),'utf8');
   });
   await page.goto('https://pina.test/generate-prod.html?mode=text_to_video');
   await page.waitForSelector('#model option[value="bytedance/seedance-2.6"]',{state:'attached'});
-  await page.locator('details.settings > summary').click();
+  await page.locator('details.settings').filter({has:page.locator('#model')}).locator('summary').click();
  await page.selectOption('#model','bytedance/seedance-2.6');
   await page.waitForFunction(res=>{const opt=Array.from(document.querySelector('#resolution').options).find(o=>o.value===res);return opt&&!opt.disabled},f.resolution);
   await page.selectOption('#resolution',f.resolution);
