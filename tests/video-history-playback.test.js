@@ -28,5 +28,5 @@ test('履歴カードは保存済みモデルを短い名称で表示する', ()
   assert.match(source, /bytedance\/seedance-2\.5-standard'\?'Seedance 2\.5'/);
   assert.match(source, /provider==='wavespeed'\?'Seedance 2\.5 Turbo'/);
   assert.match(source, /bytedance\/seedance-2\.0-fast'\?'Seedance 2\.0 Fast'/);
-  assert.match(source, /\[modelLabel\(it\.model,it\.provider\),it\.aspect/);
+  assert.match(source, /\[modelLabel\(it\.model,it\.provider,it\),window\.flowvidHistoryAspectLabel\(it\.aspect\)/);
 });
