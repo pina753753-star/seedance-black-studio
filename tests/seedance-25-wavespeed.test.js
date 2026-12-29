@@ -10,7 +10,7 @@ const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 
 test('standard and Turbo use separate approved WaveSpeed endpoint IDs and key', () => {
   const source = read('api/_lib/seedance-start.js');
-  assert.match(source, /WAVESPEED_MODELS\[model\] \? 'wavespeed' : 'openrouter'/);
+  assert.match(source, /\(seedance26 \|\| WAVESPEED_MODELS\[model\]\) \? 'wavespeed' : 'openrouter'/);
   assert.match(source, /\[SEEDANCE_25_TURBO_MODEL\]: Object\.freeze\(\{/);
   assert.match(source, /\[SEEDANCE_25_STANDARD_MODEL\]: Object\.freeze\(\{/);
   assert.match(source, /process\.env\.WAVESPEED_API_KEY/);

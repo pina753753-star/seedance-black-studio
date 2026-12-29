@@ -34,7 +34,7 @@ async function readSubscriptionAccess(db, userId, now = Date.now()) {
     return { ok: false, allowed: false, plan: 'free', hasActiveSubscription: false, watermarkRequired: true, error: 'plan_lookup_failed' };
   }
 }
-async function getCreditAccess(db, userId, { paidPlans = MODEL_PLANS, now = Date.now() } = {}) {
+async function getCreditAccess(db, userId, { paidPlans = MODEL_PLANS, now = Date.now(), paidOnly = false } = {}) {
   const base = await readSubscriptionAccess(db, userId, now);
   if (!base.ok) return base;
   const { balanceRow, ...result } = base;
@@ -49,7 +49,7 @@ async function getCreditAccess(db, userId, { paidPlans = MODEL_PLANS, now = Date
   }
   // Free/invite grants unlock public models, never subscription extras.
   // The dedicated debit rechecks funds and any purchased spillover under locks.
-  if (Number(balanceRow.free_credits) > 0) {
+  if (!paidOnly && Number(balanceRow.free_credits) > 0) {
     return { ...result, allowed: true, freeCreditAccess: true };
   }
   if (!(Number(balanceRow.purchased_credits) > 0)
@@ -65,7 +65,7 @@ async function getCreditAccess(db, userId, { paidPlans = MODEL_PLANS, now = Date
     ]);
     if (grant.error || held.error || risk.error) throw new Error('lookup');
     const hasPurchasedAccess = Boolean(grant.data && !held.data && !risk.data);
-    return { ...result, allowed: hasPurchasedAccess, hasPurchasedAccess, ...(held.data || risk.data ? { error: 'payment_risk_hold' } : {}) };
+    return { ...result, allowed: hasPurchasedAccess, hasPurchasedAccess, ...(paidOnly && hasPurchasedAccess ? { eligiblePaidCredits: Number(balanceRow.purchased_credits) } : {}), ...(held.data || risk.data ? { error: 'payment_risk_hold' } : {}) };
   } catch (_) {
     return { ...result, ok: false, error: 'purchase_access_lookup_failed' };
   }

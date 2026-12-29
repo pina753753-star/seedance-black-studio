@@ -101,9 +101,10 @@ test('seedance custom bucket is server-configured; prefix stays fixed', async ()
 });
 function loadCron({ fetchError = false, watermarkOk = true } = {}) {
   const calls=[];
-  const query={select(){return this;},eq(){return this;},in(){return this;},lt(){return this;},order(){return this;},async limit(){calls.push('tasks');return {data:[],error:fetchError?{message:'mock failure'}:null};}};
+  const query={select(){return this;},eq(){return this;},in(){return this;},lt(){return this;},or(){return this;},order(){return this;},async limit(){calls.push('tasks');return {data:[],error:fetchError?{message:'mock failure'}:null};}};
   const sandbox={module:{exports:{}},console:{log(){},error(){}},process:{env:{SUPABASE_SERVICE_ROLE_KEY:'synthetic',CRON_SECRET:'synthetic-cron'}},require(name){
     if(name==='@supabase/supabase-js')return{createClient:()=>({from:()=>query})};
+    if(name==='./_lib/seedance26-reconcile')return require('../api/_lib/seedance26-reconcile');
     if(name.includes('watermark-input-cleanup'))return{sweepWatermarkInputs:async()=>{calls.push('watermarks');return{ok:watermarkOk,deleted:0};}};
     throw Error(name);
   }};

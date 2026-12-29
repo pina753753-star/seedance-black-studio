@@ -995,3 +995,94 @@ Supabase本番プロジェクト(`jflpjsdjmlkmkqfahxwy`, ap-northeast-1, ACTIVE_
 ## 2026-12-24 — MCPサーバーの公式アイコン情報
 - ChatGPTの本物の個人クラウドプラグインは1.0.2へ更新し、説明と依頼例3件は反映。公式PNGをmanifest logo/composerIconに指定してもChatGPTが既存アプリの地球マークを優先。テスト版は別アプリで未変更。
 - MCP標準Implementation.iconsに公開・同一オリジンの256x256公式PNGを追加。既存プラグインから取得・目視確認した画像をそのまま使用。認証・grant・スコープ・ツール名/実行・料金は変更なし。SDK 2.4.0の実ClientとHTTPでmetadata、認証拒否、ツール一覧5件をテスト成功。ChatGPT側がこの情報を既存アイコンへ反映するかは未確認。プレビュー→本番→既存アプリのRefresh toolsで確認する。実生成なし。
+
+## 2026-12-19 — Seedance 2.6 通常生成3モードの検証用プレビュー
+
+- テキスト・開始／終了画像・静止画リファレンスに720p、1080p、4K。1080p・4Kは既存の有効サブスク条件。開始画像の縦横比に合わせるモードでは比率を上書きしない。2.5、Kling、ダンス、既存の課金単価は変更なし。
+- WaveSpeed契約アカウントの事前見積もりのUSD定価を使用。計算レート180円/USD、20%の変動費余裕、20円の固定余裕、手取り2.40円/クレジット、5クレジット切り上げ。公開定価での例は動画参照なし5秒で180/440/695cr（720p/1080p/4K）。割引に依存しない。表示と照合が合わなければ処理・消費を開始しない。
+- 変更はフラグ既定オフの検証用。本番更新・有料生成なし。開始処理は有料クレジット専用のDB関数に依存。この差分にはDBへの変更を含めず、DB実行テストと実アカウントの見積もり、ブラウザでのプレビュー確認を経るまでオンにしない。動画・音声参照および編集・延長・モーション・アバターは別の承認済み入稿・時間計算・課金・履歴を検証してから接続する。
+- 実際の開始APIを含むモック18件と料金テスト、ブラウザ試験スクリプトを用意。ブラウザでのプレビューは未確認。DBスキーマ読み取りで4Kと開始画像比率autoの保存互換性は確認済み。
+
+### 2026-12-20 Seedance 2.6 paid access correction (preview)
+- Free credits no longer hide an eligible purchase in the 2.6 quote or start flow; other models retain the default free-credit path.
+- Local checks: 21 Node tests passed. An isolated PostgreSQL test database ran the candidate debit SQL with the existing purchase and refund function definitions: 8 tests passed, including exact-pool and once-only refund.
+- Live state: production is unchanged. Keep 2.6 disabled until authenticated WaveSpeed pricing and protected Preview checks pass. No real generation, debit, or migration applied.
+
+### 2026-12-21 Seedance 2.6 — 有料残高とエラー表示（ローカル候補）
+- 2.6専用見積APIの資格エラーを無料クレジット／有効なサブスクが必要な解像度／アカウント・支払い確認と区別し、障害は別に表示。見積価格・認可条件・本番フラグは変更なし。
+- 購入資格が確認された単体購入残高のみ見積もりに同梱。残高100、必要180の合成ケースでは不足80を表示し、残高再確認は再見積のみ。合算残高と不確かな402の残高は2.6利用可能数と表示しない。生成要求は明示的な確認が必要。設定変更後の旧見積エラーは表示しない。
+- 実APIモジュールとフロントの関数をモックで11テスト。実ブラウザテストはChromium本体不在で未実行。実契約原価・購読者の利用可能残高・DBの原子的な有料控除・通信不明時の回復・保護Preview・本番リリースは未確認。既存モデルの料金・残高エラー・課金は変更なし。生成・実決済0件。
+
+### 2026-12-20 Seedance 2.6: long-running task resume (local candidate)
+- Reloading after 30 minutes previously hid tracked 2.6 jobs in the pending list even though the API returned them. Keep polling 2.6 jobs with a WaveSpeed polling URL through the existing 24-hour window.
+- Existing WaveSpeed reconciler, settlement, history, failure handling and other models are unchanged. The new checks execute the actual browser function with sample pending rows; no submission or production changes.
+- WaveSpeed lists up to 30 image references in the upstream reference endpoint. Current Pina pilot limit remains nine until the upload limits and safe model switching are verified. WaveSpeed, BytePlus and fal all show 720p/1080p/4K for the ordinary 2.6; no documented 480p output.
+
+
+### 2026-12-24 — Seedance 2.6: 一体化した公開前候補
+- 原因：個別検証済みの有料残高表示、45分後の再開、過小な事前定価保護が未統合だった。PR #321 の固定コミット ba509416 を基準に、3差分を同一のローカル候補へ統合。既存の認証→見積→確認→生成開始の経路を保持し、通常2.6の適用範囲だけに限定する。
+- 2.6通常3モードの見積定価が要求解像度・秒数の公表基準を下回る場合は無効として消費前に停止。公表基準の正当な引き下げがあれば明示的に見直す。実契約原価はまだ確認できていない。
+- 既存と追加のNodeモックを同じ候補で39件通過。3モード243構成の見積・再照合、拒否、残高不足、失敗返還、再開も含む。HTML内の2本のスクリプト構文確認済み。契約見積、実ブラウザ、フルビルド、原子的DB控除の適用、送信結果不明時の回復、本番は未確認。既存モデル・決済・本番フラグへの変更、Git反映、実生成・課金はなし。
+
+### 2026-12-24 14:00 JST — Seedance 2.6 有料クレジットDB差分の統合（ローカル）
+- 原因：既存の開始処理が2.6専用控除RPCを呼ぶ一方、候補ブランチには対応するマイグレーションが無かった。検証済みの専用SQLと契約テストを先の統合候補に含める。既存モデルの控除関数・返還関数は置き換えない。購入残高は決済リスクと有効期限を確認し、無料残高は更新しない。1080p/4Kは有効なサブスクが条件。
+- 経路：2.6見積・明示確認→予約→有料専用RPC（タスク、決済台帳、残高をロック）→送信。RPC未適用、見積後の残高不足・高解像度条件不成立では旧控除ルートに落とさず送信前に停止。
+- 43 Node テスト通過、加えて隔離PGlite PostgreSQLの10件（8件のSQLスキーマfixture、2件の実開始ハンドラと実SQLの結合）成功。実開始処理で180の提示後に有料残高100へ変化したケースは402、プロバイダ送信0・無料残高不変。合成の確定拒否後は控除したsubscription90/purchased90のみ返還。予約・プロバイダ更新はモック、SQLの本番実行や実際のAPI承認は未検証。全件テストと本番設定は未変更。
+- 次：不明な送信結果の専用原子的試行管理・Cron/履歴保護を結合し、実契約の生成しない見積、保護Previewのブラウザ動作、ビルド確認後にリリース判断。既存の2.5/Kling/ダンス・Stripe・本番フラグは変更なし。実生成0件、Git変更なし。
+
+### 2026-12-26 20:00 JST — Seedance 2.6統合候補（ローカル、本番未反映）
+- 最新main ba8f1e5a9a0f51d185fcc436906833742577dfdf と #321 ba50941651aea9e33a99529e95756a02e8c13fee を取得し、12/24〜26の有料専用控除、見積、受付/復帰、callback、cron、完了照合の保存済み差分6本を狭い競合のないローカル作業ツリーに統合。既存mainのプラグイン改修を保持。git add/commit/push/mergeなし。
+- 先行テストの切り出し位置、VM/DBモックが新受付UUID・専用RPC・3経路の照会に未対応だったため、実関数とテストのスコープを対応させた。旧2.5/Kling/ダンス・watermarkの従来アサーションを削除せず維持。生成本体の追加変更なし。
+- npm ci（キャッシュを一時ディレクトリに変更）、全静的ビルド、関連JS/HTMLインラインの構文検査成功。2.6専用65/65、復帰UI/完了/cron28/28、隔離PGlite32/32成功。旧Kling/音声/透かし等の対象84/84、残り長期Klingテストも成功。全体回帰は旧メディアエンコード2ファイルを除くネットワーク遮断検証で1716成功、75失敗、13 skip、12 todo（計1816）。失敗名75件は同一mainの比較実行と単独再実行でも確認。明示した除外と不安定な検査数があるため全テスト成功とはしない。
+- WaveSpeed通常2.6の公開仕様4–30秒、720p/1080p/4K・720p定価$0.38/秒を再確認。fal、BytePlusの通常版も公開仕様あり。以前の価格見積もりの条件は据置、契約実費未取得。No paid generation.
+- 実機相当のPlaywrightはChromium実行ファイル未導入、公式ダウンロードもネットワーク制限で失敗。iPhone実機・保護Preview・実DB移行/同時接続・実callback設定・実原価見積・4K実容量検証・本番未確認。生成フラグは無効のまま。公開操作なし。別モデルの追加は2.6の確認後。
+
+## 2026-12-27 Seedance 2.6 Flash 480p 統合候補（本番未反映）
+- WaveSpeed 12/26のFlash 480p追加を公式3モードのAPI仕様で確認。通常版2.6は720p/1080p/4Kのまま。Flash480p/720p/1080p、4〜30秒、テキスト/始終点画像/静止画像リファレンス最大9枚を既存2.6基盤に別モデルとして接続。参照動画・音声ファイルの投入、動画編集、延長等は未統合。既存2.5・Kling・ダンスの既存ルートは変更しない。
+- 公式公表定価5秒 $0.40/$0.80/$1.60（Flash 480/720/1080）。既存の仮換算45/85/155cr。実際の見積APIで正確なmodel_id・通貨・公開定価下限を毎回照合し、有効なクレジット数を再計算、変更時は確認し直す。契約単価、入金・固定費を実証していない。公開は未承認。
+- FlashはSEEDANCE26_FLASH_QUOTE_ENABLED及びSEEDANCE26_FLASH_GENERATION_ENABLEDを別に要求。それぞれ既存2.6の環境ゲートと認証条件にも従う。設定していない場合は選択肢・生成不可。
+- 通常版とFlashのモデル/解像度の混同、別モデルの古いfingerprint、誤ったprovider endpointを拒否。既存のpaid-only台帳、所有画像、moderation、一回限りの原子的受付・返還、保存済み成果物の照合、水印、独立cronを共有するがDBモデルと入力hash/endpointは個別に固定。無料クレジット消費不可。480/720は確認済み単体購入で可、1080pはサブスク。
+- 確認：標準・Flash・Kling等の対象Node 170/170、独立SQL/API/UI/cron 63/63、Flashの3モード毎81構成（243）を内包。buildとJS構文確認成功。別のgeneration-controlの2件は変更前統合候補でも同じstoryboard-prompt.jsの静的チェックで失敗。全テスト完全緑・端末実動作を保証しない。
+- 本番Supabaseの読み取り専用照合：2.6専用3 RPCは未導入。generation_tasksのCHECKはmode/statusのみ。既存reserve_generation_taskはp_modelを含む。DB変更なし。
+- 提供元アカウント見積未確認。Vercel connectorはチームにアクセスできるが該当プロジェクトは404、WaveSpeedの前回認証は拒否され未ログイン。次：既存のVercel Preview環境内の非生成quoteを利用し、実単価、既存DBとの隔離、実端末テスト、認証callbackを検証。Git add/commit/push/merge・本番DB適用・有料生成なし。
+
+### 2026-12-27 14:23 JST — 2.6＋Flashプレビュー公開承認
+- らんの明示承認により、#321の既存履歴を残したまま最新main ba8f1e5a をマージし、通常2.6＋Flashの検証済み統合差分を反映。プラグイン資産・OIDC等のmain更新は維持。GitHub Preview専用で、実単価と動作確認前に本番マージしない。
+- 再検証時にKling長時間履歴のVMが共通モデル判定関数を読み込まず失敗したため、実関数をVMへ追加し既存のKling 3ケースを再実行。生成コードは変更なし。確認済みPreviewオーナーにだけ、既存見積経路から返る正確なモデルID、USD定価、割引後価格の数値を返す。本番では返さない。秘密鍵、生成、クレジット消費、DB変更なし。
+- Node関連211件、独立SQL/API/UI/cron 63件、合計274件とbuildを確認。以前の全体テストの既知失敗・端末実動作/実契約原価は未確認。Preview生成フラグはOFFのまま価格とUIを検証する。
+
+### 2026-12-27 14:35 JST — 2.6見積専用Preview環境
+- Vercelへのメール認証と認証アプリ確認が完了し、461aae3 のPreview Readyを管理画面で確認。既存WaveSpeedキーはProductionとPreviewに設定済み（値の取得なし）。
+- 確認済み管理者アカウント限定、対象ブランチ codex/seedance26-standard-preview のみ。見積2種を有効化、上限4500cr、通常/Flash/Previewの生成フラグ3つは明示false。設定保存を確認。本番の環境変数は変更していない。
+- 手動Redeployは追加認証を求めるためキャンセル。通常のGitHub連携Previewで検証する。本番マージ、DB移行、実生成、決済、契約原価確認はまだ行っていない。
+
+### 2026-12-27 16:55 JST — 固定Preview検証再開・契約見積専用テスト
+- らんがTurnstileの固定ブランチホストを追加。110200（ドメイン未許可）は解消しチェックボックスが表示されたが、クラウドブラウザの本人確認は「Verification failed」。既存認証を弱めず、追加のユーザー操作を依頼しない。
+- 既存Vercel Preview環境内でのみ公式WaveSpeed価格APIの54ケース（6解像度×3モード×4/5/30秒）を確認するビルド前スモークを追加。既存本番画像資産のみを仮の見積入力として使用。対象ブランチ・見積ON・生成3フラグOFFを強制。価格・モデル・通貨・クレジットが想定と異なる場合はビルド失敗。鍵・アカウント固有の割引価格・レスポンス全文を出力しない。生成/課金/DB変更なし。Previewのログイン・生成動線・本番DB/原価確定は別途未確認。
+
+### 2026-12-27 17:00 JST — WaveSpeed実契約の非生成見積が通過
+- Preview 61c7ea6 / dpl_8CYNodQkJqSP8Hg2U97Nb1QQ3Bhb のVercelビルドログで SEEDANCE26_QUOTE_SMOKE 54/54 と Ready を直接確認。Pinaの既存Preview契約で6解像度×3モード×4/5/30秒が公表定価と一致し有効価格が定価以下。契約割引値はログに出さない。実請求・実生成なし。アフィリエイトの実精算・返金コスト証明とは別。
+- 一回限りのビルド前見積フックを外し、検証スクリプトは保持。本番と同じ実PostgreSQL 17.6の隔離サービス（固定localhost・架空残高・別2接続）とChromiumのモック実ブラウザ検証を対象ブランチCIに追加。実Pinaユーザー、実API認証、Stripe、動画生成は使わない。認証と既存生成処理には変更なし。本番マージ前にCI結果を確認する。
+- 再確認：本番はPostgreSQL 17.6、2.6専用Schema/RPC未適用。候補のPGlite 34/34再合格。
+
+### 2026-12-27 17:07 JST — 2.6実DB同時接続・通知の追加検証
+- GitHub Actions e10cb9a（Ubuntu 24.04で固定）実PostgreSQL 17.6の隔離データベース35/35合格。別2接続で控除・受付・返還を同時実行し、各一回のみ、無料残高不変を確認。Chromium導入も成功したが操作試験は閉じた設定欄へのselect待ちで停止したため、実画面と同じ設定展開、合成ユーザーID形式、HTTPSのモックへテストを修正。実Pina認証を迂回する実装はしない。
+- WaveSpeed公式の通知署名仕様に基づく提供元シークレット取得経路を2.6限定で追加。明示フラグ・既存APIキー・サーバ内のみ、キーやシークレット値は出力しない。取得できなければ課金前に停止、通知は既存の署名と正確なGET再照合を維持。提供元が値を変更した際も短いキャッシュで対応。公開コールバックの不正なトークンではシークレット取得を行わない。既存モデルおよび静的秘密の経路は不変。
+- 対象単体40/40、隔離SQL/API35/35合格。Previewで提供元の署名取得権限のみ確認し、生成・実課金は一切しない。本番フラグとDBは未変更。
+- cc3119e / dpl_XARQmihBCXcCW9nNScW7TcyoUuMT の実Vercelログで SEEDANCE26_PROVIDER_WEBHOOK_SOURCE verified=true、Readyを確認。公式認証経路は値を表示せず成功。GitHub CIの実PostgreSQL 36/36（提供元シークレット経路含む）再合格、単体40/40。Chromiumで設定欄が2つあるためロケータをモデルselectがある欄だけに特定。再確認中。既存本番Storageはreference-images 50MiB、Proプランで別の動画用バケットには150MiBの実設定あり。長尺4Kの安全な保管容量確認を残す。本番未反映。
+- Storage事前確認：Supabase Pro、既存保管バケット50MiB（画像アップロードは別の10/20MiB制限・書込RLSなし）、他バケット150MiB。全オブジェクト約3.49GB。2.6長尺を切り詰めないため既存reference-imagesのみ150MiBへ更新し、MIME・public設定は保持。固定Previewブランチ・生成OFF時のみ公式Storage SDKを使用し、無音の自作4K 30秒MP4（64MiBの正規free boxパディング）1個を一時アップロード・公開GETの完全SHA256照合・削除確認する。動画生成/ユーザーの記録・残高/他バケットには触れない。現時点ではテスト未実行、本番生成未有効。
+- 06f12f2のGitHub CI #52079687321で単体40/40・PostgreSQL36/36・Chromiumモバイル7シナリオ全合格。実認証済み実機ではなく合成APIを使用、入力日本語改行・見積→確認・無料残高拒否、1080/4K制限、再見積と返還を確認。Flash表示の価格案内を480/720p向けに分ける小修正と専用のブラウザ見積テストを追加。
+- 4abf2ee GitHub CIはFlash 480pブラウザ追加分も含め合格。VercelはStorage SDKのupdateBucketで失敗し、実バケットの50MiBは不変、合成オブジェクト0件をSQL確認。秘密を表示せず拒否のHTTP分類のみ記録できるよう診断を追加。
+
+### 2026-12-27 17:20 JST — 公開判断（Storage上限の管理権限待ち）
+- b36f8dc / dpl_Ao5MrsAWdMZLbNKxzfW7uazM4ZsC の公式Storage SDKからHTTP 413 size_limit。公式仕様ではバケット上限をプロジェクト全体上限より大きくできない。既存reference-imagesが50MiBのまま、検証用オブジェクト0件。Supabase管理画面は既存GitHub認証の後にMFA必須。追加操作をらんに依頼しないためそこで停止。権限の迂回・内部Storageテーブルの直書き・他バケット変更はしない。一時Storageビルドフックを外し、通常Previewへ戻す。
+- 実Stripeライブアカウントの月額/年額正規価格と有効なプロモーションコード0件、過去の10%年額Coupon無効を確認。Pina paid ledgerは0件・有効な有料残高なし（集計のみ）。手取り2.40円/crの仮定は年額10%割引時まで保守的に含め、公開価格に対してFX180円・変動20%余裕・20円固定余裕。2026-12-25公表市場USDJPY約162円。利益保証や実際の精算/返金原価証明ではない。今後割引/料金変更時に再計算が必要。
+- 4K保存の容量確認と実ブラウザ認証が未完了のため、#321はDraft、2.6/Flashの本番生成フラグはOFF、本番DBの変更とmergeは保留。実契約見積54/54、通知署名の公式経路、実PostgreSQL36/36、Node40/40、Chromiumモバイル8シナリオ（Flash480を含む）の成功は保全する。既存モデル・課金・ユーザー残高・プラグインは未変更。テスト実生成なし。
+
+### 2026-12-27 23:10 JST — Supabase保存上限変更（再検証開始）
+- らんの明示依頼と認証後、正規のSupabase管理画面でPinaのGlobal file size limitとreference-imagesのバケット制限のみ50→150MiBに変更。保存成功通知、SQLで157286400バイト・public/MIME設定不変。プラン・その他バケットは不変。
+- 既存の固定Preview・生成3フラグOFF限定の1回限りの検証フックを再追加。元の64MiB合成無音4Kを、提供元応答だけ模擬して実際のpersistVideoと公開ファイル再利用処理に通す。正確な固有パスのみ、SHA256全体照合、削除とリスト照合。実生成・残高・決済・履歴データを書き換えない。合格後はフックを解除する。
+
+### 2026-12-27 23:13 JST — 4K保存の実検証合格
+- Vercel Preview 37a40cd / dpl_7NzMXfEikwF5gVZ7sExo41z9zDT3 Ready。実ストレージ150MiB、合成4K 30秒64MiBの既存persistVideoによる保存・公開HEAD/GET、全SHA256一致、同一URL再利用成功、削除後リスト照合成功。SQLで両テストprefixの残存0件を確認。提供元生成/実決済/残高/ユーザー履歴は未変更。
+- 一時ビルドフックを除去し通常buildに戻す。保存上限のブロッカー解消。別途、本番DB移行、実アカウント認証/Previewから本番の動作確認とフラグ設定が残る。

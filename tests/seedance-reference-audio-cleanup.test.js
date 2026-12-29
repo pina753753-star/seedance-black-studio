@@ -23,7 +23,7 @@ test('添付解除と差し替えは即時削除APIを呼び、生成受付後�
   assert.match(source, /previousAudio\?\.path&&previousAudio\.path!==urlData\.path\)deleteReferenceAudioPath\(previousAudio\.path\)/);
   assert.match(source, /generationRequestInFlight=true;syncReferenceAudioUi\(\)/);
   assert.match(source, /audioAsset\?\.status==='uploading'\|\|generationRequestInFlight/);
-  assert.match(source, /finally\{generationRequestInFlight=false;syncReferenceAudioUi\(\)\}/);
+  assert.match(source, /finally\{generationRequestInFlight=false;syncReferenceAudioUi\(\);if\(snap26\)updateCreditUi\(\)\}/);
   const clearStart = source.indexOf('function clearAcceptedGenerationInputs');
   const clearEnd = source.indexOf('\n}', clearStart);
   assert.ok(clearStart >= 0 && clearEnd > clearStart);

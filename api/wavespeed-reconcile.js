@@ -11,8 +11,10 @@ const { readSubscriptionAccess, taskRequiresWatermark } = require('./_lib/credit
 
 const { createClient } = require('@supabase/supabase-js');
 const statusHandler = require('./seedance-status.js');
+const { isSeedance26Model, WAVESPEED_TRACKED_OR_LEGACY, reconcileSeedance26Unlinked } = require('./_lib/seedance26-reconcile');
 
 const {
+  seedance26Tracking, seedance26ResultMatches, seedance26Output, seedance26PublicVideo,
   findVideoUrl,
   normalizeStatus,
   isCompletedStatus,
@@ -45,6 +47,7 @@ function authenticate(req) {
 }
 
 async function applyWatermark(db, task, videoUrl) {
+  const expectedTask=isSeedance26Model(task.model)?task:null;
   let error = null;
   try {
     const response = await fetch(`${process.env.WATERMARK_SERVER_URL}/watermark`, {
@@ -67,9 +70,9 @@ async function applyWatermark(db, task, videoUrl) {
     error = caught?.message || String(caught);
   }
 
-  const wait = await recordWatermarkWait(db, task.api_task_id, error).catch(() => ({ state: 'db_error' }));
+  const wait = await recordWatermarkWait(db, task.api_task_id, error, expectedTask).catch(() => ({ state: 'db_error' }));
   if (wait.state === 'ok' && isResultWaitExpired(wait.wait)) {
-    const refund = await processRefundIfNeeded(db, task.api_task_id, 'failed', `watermark-failed:${String(error).slice(0, 150)}`);
+    const refund = await processRefundIfNeeded(db, task.api_task_id, 'failed', `watermark-failed:${String(error).slice(0, 150)}`, expectedTask);
     return { ok: false, final: refund.confirmed, refunded: refund.refunded, error };
   }
   return { ok: false, final: false, refunded: false, error };
@@ -77,6 +80,8 @@ async function applyWatermark(db, task, videoUrl) {
 
 async function reconcileTask(db, task) {
   if (!task.api_task_id) {
+    // Defense in depth: even a stale/unexpected no-ID 2.6 row never reaches the generic refund RPC.
+    if(isSeedance26Model(task.model))return {state:'processing'};
     const age = Date.now() - new Date(task.created_at).getTime();
     if (Number.isFinite(age) && age >= ORPHAN_REFUND_AFTER_MS) {
       const refund = await db.rpc('refund_generation_task_atomic', {
@@ -90,6 +95,8 @@ async function reconcileTask(db, task) {
     return { state: 'processing' };
   }
 
+  const expectedTask=isSeedance26Model(task.model)?task:null;
+  if (expectedTask && (!seedance26Tracking(expectedTask) || typeof expectedTask.settings?.watermark_required !== 'boolean')) return {state:'retry',error:'seedance26_tracking_unavailable'};
   const statusUrl = `${WAVESPEED_RESULT_BASE}/${encodeURIComponent(task.api_task_id)}/result`;
   let response;
   let data;
@@ -106,17 +113,19 @@ async function reconcileTask(db, task) {
 
   if (!response.ok) return { state: 'retry', error: `wavespeed_http_${response.status}` };
 
-  const status = normalizeStatus(data);
+  if(expectedTask&&!seedance26ResultMatches(expectedTask,data))return {state:'retry',error:'seedance26_result_mismatch'};
+  const status = expectedTask?String(data.data.status||'').toLowerCase():normalizeStatus(data);
   if (isFailedStatus(status, 'wavespeed')) {
     const message = data && typeof data === 'object'
       ? (data.error || data.message || JSON.stringify(data).slice(0, 200))
       : String(data || '').slice(0, 200);
-    const refund = await processRefundIfNeeded(db, task.api_task_id, 'failed', message);
+    const refund = await processRefundIfNeeded(db, task.api_task_id, 'failed', message, expectedTask);
+    if(expectedTask&&!refund.confirmed)return {state:'retry',error:'seedance26_refund_unconfirmed'};
     return { state: 'failed', refunded: refund.refunded, refundConfirmed: refund.confirmed };
   }
   if (!isCompletedStatus(status, 'wavespeed')) return { state: 'processing', providerStatus: status };
 
-  const rawVideoUrl = findVideoUrl(data);
+  const rawVideoUrl = expectedTask?seedance26Output(data):findVideoUrl(data);
   if (!rawVideoUrl) return { state: 'processing', providerStatus: status, resultPending: true };
   const access = typeof task.settings?.watermark_required === 'boolean'
     ? null : await readSubscriptionAccess(db, task.user_id);
@@ -135,7 +144,8 @@ async function reconcileTask(db, task) {
     responseVideoUrl = watermark.watermarkedUrl;
   }
 
-  const completed = await processFinalCredits(db, task.api_task_id, null, storage.videoUrl, isFreeUser ? responseVideoUrl : null);
+  if(expectedTask&&!seedance26PublicVideo(responseVideoUrl))return {state:'retry',error:'seedance26_artifact_unavailable'};
+  const completed = await processFinalCredits(db, task.api_task_id, null, storage.videoUrl, isFreeUser ? responseVideoUrl : null, expectedTask);
   if (!completed) {
     const { data: currentTask, error: currentTaskError } = await db.from('generation_tasks')
       .select('status')
@@ -144,7 +154,7 @@ async function reconcileTask(db, task) {
     if (!currentTaskError && currentTask?.status === 'completed') return { state: 'already_settled' };
     return { state: 'retry', error: currentTaskError?.message || 'completion_not_persisted' };
   }
-  if (isFreeUser) {
+  if (isFreeUser && !expectedTask) {
     await db.from('generation_tasks').update({
       watermarked_url: responseVideoUrl,
       updated_at: new Date().toISOString()
@@ -156,13 +166,15 @@ async function reconcileTask(db, task) {
 async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ ok: false, error: 'Method not allowed' });
   if (!authenticate(req)) return res.status(403).json({ ok: false, error: 'Forbidden' });
-  if (!WAVESPEED_API_KEY) return res.status(500).json({ ok: false, error: 'Missing WAVESPEED_API_KEY' });
   const db = serviceClient();
   if (!db) return res.status(500).json({ ok: false, error: 'Missing Supabase configuration' });
+  const seedance26Recovery=await reconcileSeedance26Unlinked(db);
+  if (!WAVESPEED_API_KEY) return res.status(500).json({ ok:false,error:'Missing WAVESPEED_API_KEY',seedance26Recovery });
 
   const { data: tasks, error } = await db.from('generation_tasks')
-    .select('id,user_id,status,api_task_id,polling_url,created_at,settings')
+    .select('id,user_id,model,mode,status,api_task_id,polling_url,created_at,settings')
     .eq('api_provider', 'wavespeed')
+    .or(WAVESPEED_TRACKED_OR_LEGACY)
     .in('status', ['queued', 'processing'])
     .order('created_at', { ascending: true })
     .limit(MAX_PER_RUN);
@@ -177,7 +189,7 @@ async function handler(req, res) {
     else if (outcome.state === 'error' || outcome.state === 'retry') results.errors.push({ taskId: task.id, error: outcome.error });
     else results.processing++;
   }
-  return res.status(200).json({ ok: true, ...results });
+  return res.status(200).json({ ok:true,...results,seedance26Recovery });
 }
 
 module.exports = handler;

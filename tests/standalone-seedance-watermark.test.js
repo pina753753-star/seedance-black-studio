@@ -24,7 +24,7 @@ function load({ completed = false, snapshot = true, storageFails = false, saveFa
           if (table === 'credit_balances') return { data: { subscription_expires_at: subscriber ? '2099-01-01' : '2000-01-01' } };
           if (fields === 'output_url') return { data: null };
           // Simulate a competing completed/refunded poll: no chargeable task.
-          if (fields.includes('credit_cost')) return { data: null };
+          if (fields === 'id,user_id,credit_cost,status,prompt,mode,settings') return { data: null };
           return { data: task };
         },
         then(resolve, reject) { return Promise.resolve({ data: updating && !saveFails ? [{ id: task.id }] : [], error: saveFails ? new Error('save') : null }).then(resolve, reject); }

@@ -12,9 +12,9 @@ function hasSeedance25PlanAccess(plan, subscriptionExpiresAt, nowMs = Date.now()
     && expiresAtMs > nowMs;
 }
 
-async function getSeedance25Entitlement(db, userId) {
+async function getSeedance25Entitlement(db, userId, options) {
   const { getCreditAccess } = require('./credit-access');
-  const access = await getCreditAccess(db, userId);
+  const access = await getCreditAccess(db, userId, options);
   if (!access.ok) return { ok: false, allowed: false, plan: 'free', error: access.error };
   return access;
 }

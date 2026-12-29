@@ -511,6 +511,8 @@ test('Kling review keeps 1080p without a false downgrade notice and does not dis
   const resolution = { value: '1080p', options: [{ value: '1080p' }, { value: '480p' }] };
   const context = vm.createContext({
     $: id => ({ resolution, fastResolutionNotice: notice })[id],
+    SEEDANCE26_MODEL:'bytedance/seedance-2.6',
+    isSeedance26Model:model=>['bytedance/seedance-2.6','bytedance/seedance-2.6-flash'].includes(model),
     KLING45_MODEL: kling45,
     kling45ViewOnly: true,
     resolution1080Access: false,
