@@ -30,6 +30,7 @@ const {
   klingDance
 } = require('./reference-dance.js');
 
+const kling45Reference = require('./kling45-reference');
 const { KLING45_MODEL, KLING45_ENDPOINTS, KLING45_CREDITS_PER_SECOND, kling45Enabled, kling45UiPreview, buildKling45Payload } = require('./kling45-preview');
 
 const { KLING40_REFERENCE_MODEL, KLING40_REFERENCE_ENDPOINTS, KLING40_REFERENCE_RATES,
@@ -185,9 +186,9 @@ function serviceClient() {
 // Deducts the balance and writes all per-pool charge ledger rows in one DB
 // transaction. The task row and balance row are locked by the RPC, and a retry
 // for the same task returns the existing charge instead of deducting twice.
-async function checkAndDeduct(db, userId, creditCost, taskId, standardSubscriptionAccess = false, freeCreditAccess = false, seedance26PaidOnly = false) {
+async function checkAndDeduct(db, userId, creditCost, taskId, standardSubscriptionAccess = false, freeCreditAccess = false, seedance26PaidOnly = false, kling45ReferencePaidOnly = false) {
   try {
-    const { data, error } = await db.rpc(seedance26PaidOnly
+    const { data, error } = await db.rpc(kling45ReferencePaidOnly ? 'deduct_kling45_reference_paid_credits_atomic' : seedance26PaidOnly
       ? 'deduct_seedance26_paid_generation_credits_atomic'
       : freeCreditAccess
       ? 'deduct_free_generation_credits_atomic'
@@ -419,6 +420,8 @@ return async function handler(req, res) {
       model: DEFAULT_MODEL,
       kling45: (kling45Enabled(process.env) || kling45UiPreview(process.env))
         ? { creditsPerSecond: KLING45_CREDITS_PER_SECOND, viewOnly: kling45UiPreview(process.env) } : null,
+      kling45Reference: (kling45Reference.enabled(process.env) || kling45Reference.preview(process.env))
+        ? { creditsPerSecond: KLING45_CREDITS_PER_SECOND, viewOnly: kling45Reference.preview(process.env) } : null,
       kling40Text: (kling40TextEnabled(process.env) || kling40TextPreview(process.env))
         ? { creditsPerSecond: KLING40_TEXT_RATES, viewOnly: kling40TextPreview(process.env) } : null,
       kling40Reference: (kling40ReferenceEnabled(process.env) || kling40ReferencePreview(process.env))
@@ -469,8 +472,8 @@ return async function handler(req, res) {
     // The motion (Kling) method takes no user prompt: the server uses its own fixed texts and
     // ignores body.prompt entirely. Every other method still requires a prompt.
     const klingRequested = String(body.dance_method || '').trim() === klingDance.KLING_DANCE_METHOD;
-    const prompt = seedance26 ? seedance26.payload.prompt : klingRequested ? klingDance.KLING_DANCE_TASK_PROMPT : String(body.prompt || '').trim();
-    if (!prompt) return res.status(400).json({ ok: false, error: 'prompt is required' });
+    const prompt = seedance26 ? seedance26.payload.prompt : klingRequested ? klingDance.KLING_DANCE_TASK_PROMPT : (body.model === KLING45_MODEL && body.mode === 'reference_to_video' ? String(body.prompt || '') : String(body.prompt || '').trim());
+    if (!prompt.trim()) return res.status(400).json({ ok: false, error: 'prompt is required' });
 
     // Model capabilities are validated before moderation, DB writes, credit
     // deductions, and the OpenRouter request. Missing fields retain the existing
@@ -490,6 +493,8 @@ return async function handler(req, res) {
     if (!options.ok) return res.status(400).json({ ok: false, error: options.error, message: options.message });
     const { resolution, aspectRatio, duration, mode, model } = options;
     const isKling45 = model === KLING45_MODEL;
+    const isKling45Reference = isKling45 && mode === 'reference_to_video';
+    let kling45RefPayload = null;
     const isKling40Reference = model === KLING40_REFERENCE_MODEL;
     const isKling40Text = model === KLING40_TEXT_MODEL;
     const isKling40 = isKling40Reference || isKling40Text;
@@ -510,7 +515,14 @@ return async function handler(req, res) {
       kling40Images = checked.images;
     }
     const kling45FirstFrame = isKling45 ? String(body.first_frame_url || '').trim() : '';
-    if (isKling45) {
+    if (isKling45Reference) {
+      if (!kling45Reference.enabled(process.env)) {
+        return res.status(503).json({ok:false,error:'kling45_reference_unavailable',message:'Kling 4.5のリファレンスは現在利用できません。'});
+      }
+      const checked = kling45Reference.validate(body,{ userId:user.id, storageOrigin:SUPABASE_URL, bucket:process.env.SUPABASE_REFERENCE_BUCKET || 'reference-images' });
+      if (!checked.ok) return res.status(400).json(checked);
+      kling45RefPayload = kling45Reference.payload({prompt,images:checked.images,duration,resolution,aspectRatio});
+    } else if (isKling45) {
       if (!kling45Enabled(process.env)) {
         return res.status(503).json({ ok: false, error: 'kling45_unavailable', message: 'Kling 4.5 Previewは現在利用できません。' });
       }
@@ -582,8 +594,9 @@ return async function handler(req, res) {
       generationPlan = generationAccess.plan;
     }
     if (isKling45 || isKling40) {
-      const entitlement = await getSeedance25Entitlement(db, user.id);
+      const entitlement = await getSeedance25Entitlement(db, user.id, isKling45Reference ? {paidOnly:true} : undefined);
       if (!entitlement.ok) return res.status(503).json({ ok: false, error: 'plan_check_unavailable' });
+      if (isKling45Reference && (!entitlement.allowed || entitlement.freeCreditAccess === true)) return res.status(403).json({ok:false,error:'kling45_reference_paid_credits_required',message:'Kling 4.5のリファレンスは有効なサブスクまたは購入クレジットで利用できます。'});
       if (!entitlement.allowed) return res.status(403).json({ ok: false, error: isKling45 ? 'kling45_credits_required' : 'kling40_credits_required', message: 'Klingの利用には使用可能なクレジットが必要です。' });
       generationAccess = entitlement;
       generationPlan = entitlement.plan;
@@ -764,7 +777,7 @@ return async function handler(req, res) {
     // from the request alone) is exempt: its on-screen estimate ignores the
     // inspected source video, so it cannot be compared yet.
     if (confirmedCredits !== null && (!referenceDance || isKlingDance)
-        && (creditCost > confirmedCredits || (isKling40 && creditCost !== confirmedCredits))) {
+        && (creditCost > confirmedCredits || ((isKling40 || isKling45Reference) && creditCost !== confirmedCredits))) {
       return res.status(409).json({
         ok: false,
         error: 'credit_cost_changed',
@@ -814,7 +827,7 @@ return async function handler(req, res) {
 
     // Authentication has already succeeded above. Fail closed before any task,
     // credit, or OpenRouter work if moderation blocks or cannot complete.
-    const moderation = await moderateContent(prompt, isKling40Reference ? kling40Images : seedance26 ?
+    const moderation = await moderateContent(prompt, isKling45Reference ? kling45RefPayload.images : isKling40Reference ? kling40Images : seedance26 ?
       [seedance26.payload.image,seedance26.payload.last_image,...(seedance26.payload.reference_images || [])].filter(Boolean) : collectModerationImageUrls(body));
     const moderationDecision = await resolveModerationDecision(prompt, moderation);
     if (!moderationDecision.ok) {
@@ -865,13 +878,18 @@ return async function handler(req, res) {
       });
     }
 
+    if (isKling45Reference) {
+      const price = await kling45Reference.quote(kling45RefPayload,{apiKey:process.env.WAVESPEED_API_KEY,fetchImpl:fetch});
+      if (!price.ok || price.credits !== creditCost) return res.status(503).json(price.ok ? {ok:false,error:'kling45_reference_quote_changed',message:'料金が変更されました。生成は開始していません。'} : price);
+    }
+
     // Pre-check balance (read-only, no writes yet)
     const { data: bal } = await db
       .from('credit_balances')
       .select('free_credits,subscription_credits,purchased_credits')
       .eq('user_id', user.id)
       .maybeSingle();
-    const total = Number(bal?.free_credits || 0) + Number(bal?.subscription_credits || 0) + Number(bal?.purchased_credits || 0);
+    const total = (isKling45Reference ? 0 : Number(bal?.free_credits || 0)) + Number(bal?.subscription_credits || 0) + Number(bal?.purchased_credits || 0);
     if (total < creditCost) {
       return res.status(402).json({
         ok: false,
@@ -1024,7 +1042,7 @@ return async function handler(req, res) {
     }
 
     // Deduct balance + ledger rows in one DB transaction.
-    deduction = await checkAndDeduct(db, user.id, creditCost, taskId, generationAccess.standardSubscriptionAccess === true, generationAccess.freeCreditAccess === true, isSeedance26);
+    deduction = await checkAndDeduct(db, user.id, creditCost, taskId, generationAccess.standardSubscriptionAccess === true, generationAccess.freeCreditAccess === true, isSeedance26, isKling45Reference);
     if (!deduction.ok) {
       console.error('[seedance-start] credit deduction failed:', deduction.error, 'taskId:', taskId);
 
@@ -1110,6 +1128,8 @@ return async function handler(req, res) {
         ? buildKling40TextPayload({ prompt, duration, resolution, aspectRatio })
       : isKling40Reference
         ? buildKling40ReferencePayload({ prompt, images: kling40Images, duration, resolution, aspectRatio })
+      : isKling45Reference
+        ? kling45RefPayload
       : isKling45
         ? buildKling45Payload({ prompt: providerPrompt, duration, resolution, mode, aspectRatio, firstFrameUrl: kling45FirstFrame })
       : isKlingDance

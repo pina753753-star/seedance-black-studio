@@ -3,7 +3,8 @@
 const KLING45_MODEL = 'kwaivgi/kling-v4.5-preview';
 const KLING45_ENDPOINTS = Object.freeze({
   text: KLING45_MODEL + '/text-to-video',
-  image: KLING45_MODEL + '/image-to-video'
+  image: KLING45_MODEL + '/image-to-video',
+  reference: KLING45_MODEL + '/reference-to-video'
 });
 // Proposed rollout-only prices, based on WaveSpeed's published $0.066/$0.246 per second.
 // Price map is served by the generation endpoint, not duplicated in the browser.

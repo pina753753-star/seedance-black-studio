@@ -65,8 +65,12 @@ const VIDEO_MODELS = Object.freeze({
     metadataConfidence: 'provider_documented_preview_flag_required',
     durations: Object.freeze({ min: 3, max: 45, integerOnly: true }),
     resolutions: Object.freeze(['480p', '1080p']),
-    aspectRatios: Object.freeze(['9:16', '16:9', '1:1', '4:3', '3:4', '21:9']),
-    modes: Object.freeze(['text_to_video', 'image_to_video']),
+    aspectRatios: Object.freeze(['9:16', '16:9', '1:1', '4:3', '3:4', '21:9', 'auto']),
+    modes: Object.freeze(['text_to_video', 'image_to_video', 'reference_to_video']),
+    unsupportedCombinations: Object.freeze([
+      Object.freeze({ mode: 'text_to_video', aspectRatio: 'auto' }),
+      Object.freeze({ mode: 'image_to_video', aspectRatio: 'auto' })
+    ]),
     generateAudio: Object.freeze({ supported: true, currentDefault: true, canDisable: false }),
     pricingProfile: 'kling45_wave_preview_v1',
     notes: Object.freeze(['480p is Draft Mode; draft-to-video is not integrated.'])
