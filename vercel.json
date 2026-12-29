@@ -1,5 +1,5 @@
 {
-  "buildCommand": "npm run build",
+  "buildCommand": "npm run build && node scripts/check-kling45-reference-pricing.js",
   "outputDirectory": "public",
   "functions": {
     "api/reference-dance-confirm-upload.js": {

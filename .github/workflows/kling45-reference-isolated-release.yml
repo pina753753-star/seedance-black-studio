@@ -1,0 +1,40 @@
+name: Kling 4.5 Reference isolated release check
+on:
+  push:
+    branches: [codex/kling45-reference]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    if: github.repository == 'pina753753-star/seedance-black-studio' && github.ref == 'refs/heads/codex/kling45-reference'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: pina_seedance26_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pina_seedance26_fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Unit contracts, quote and existing generation regression
+        run: node --test tests/kling45-reference-contract.test.js tests/web-quote-guard.test.js tests/kling-prompt-fidelity.test.js tests/kling-dance.test.js tests/seedance-25-wavespeed.test.js tests/seedance26-paid-access.test.js tests/seedance26-flash.test.js tests/video-history-playback.test.js tests/history-aspect-display.test.js
+      - name: Install pinned fixture dependencies only
+        run: npm install --prefix "$RUNNER_TEMP/pina-fixture" --no-audit --no-fund --save-exact pg@8.16.3 playwright@1.57.0
+      - name: Isolated real PostgreSQL paid-only RPC and refund test
+        working-directory: tests/seedance26-integration
+        run: NODE_PATH="$RUNNER_TEMP/pina-fixture/node_modules" PINA_LOCAL_POSTGRES_FIXTURE=true node --test kling45-reference-db.test.cjs
+      - name: Chromium fixture installation
+        run: '"$RUNNER_TEMP/pina-fixture/node_modules/.bin/playwright" install --with-deps chromium'
+      - name: Mobile synthetic UI and guarded production-like interactions
+        run: NODE_PATH="$RUNNER_TEMP/pina-fixture/node_modules" PINA_USE_PLAYWRIGHT_CHROMIUM=true node tests/kling45-reference-browser.cjs

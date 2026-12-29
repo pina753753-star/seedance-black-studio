@@ -26,7 +26,7 @@ async function runStart(bodyOverrides = {}, { balance = 5000, hooks = {} } = {})
     };
     const result = () => {
       if (isUpdate) return { data: [{ id: 'task-1' }], error: null };
-      if (table === 'credit_balances') return { data: { free_credits: balance }, error: null };
+      if (table === 'credit_balances') return { data: { free_credits: balance, ...(hooks.paidBalance ? {subscription_credits:hooks.paidBalance}: {}) }, error: null };
       if (table === 'profiles') return { data: { id: USER, email: 'user@example.test', role: 'user' }, error: null };
       throw new Error(`Unexpected read: ${table}`);
     };
@@ -37,6 +37,7 @@ async function runStart(bodyOverrides = {}, { balance = 5000, hooks = {} } = {})
     async rpc(name, args) {
       rpcCalls.push({ name, args }); events.push(name);
       if (name === 'reserve_generation_task') return { data: { task_id: 'task-1' }, error: null };
+      if (name === 'deduct_kling45_reference_paid_credits_atomic') return { data: { ok: true, deducted: args.p_credit_cost, new_balance: 1, from_subscription: args.p_credit_cost, from_free: 0 }, error: null };
       if (name === 'deduct_generation_credits_atomic') return { data: { ok: true, deducted: args.p_credit_cost, new_balance: 1, from_free: args.p_credit_cost }, error: null };
       if (name === 'refund_generation_task_atomic') return { data: { ok: true, code: 'refunded' }, error: null };
       if (name === 'release_generation_task') return { data: true, error: null };
@@ -72,6 +73,11 @@ async function runStart(bodyOverrides = {}, { balance = 5000, hooks = {} } = {})
     process: { env: { WAVESPEED_API_KEY: 'mock-only', OPENROUTER_API_KEY: 'mock-only', ...(hooks.env || {}) } },
     console: { log() {}, warn() {}, error() {} }, URL,
     fetch: async (url, options) => {
+      if(url==='https://api.wavespeed.ai/api/v3/model/price'){
+        const priceInput=JSON.parse(options.body);events.push('price');calls.price=priceInput;
+        const price=(priceInput.input.resolution==='480p'?0.066:0.246)*priceInput.input.duration;
+        return {ok:true,json:async()=>({code:200,data:{model_id:priceInput.model_id,currency:'USD',price,discounted_price:price,...hooks.quote}})};
+      }
       providerCalls.push({ url, payload: JSON.parse(options.body) }); events.push('provider');
       if (hooks.providerReject) return { ok: false, status: 503, text: async () => 'upstream unavailable' };
       return { ok: true, status: 200, text: async () => JSON.stringify({ data: { id: 'prediction-1', status: 'created' } }) };
@@ -448,7 +454,7 @@ test('Kling 4.5 rejects unsupported settings, inaccessible mode and stale quotes
     [{ duration: 46 }, 'invalid_duration'],
     [{ duration: 2 }, 'invalid_duration'],
     [{ resolution: '720p' }, 'invalid_resolution'],
-    [{ mode: 'reference_to_video' }, 'invalid_mode'],
+    [{ mode: 'reference_to_video' }, 'kling45_reference_unavailable'],
     [{ mode: 'storyboard' }, 'invalid_mode'],
     [{ reference_audio_paths: ['not-an-approved-path'] }, 'kling45_unsupported_input'],
     [{ mode: 'image_to_video' }, 'kling45_invalid_first_frame'],
@@ -806,4 +812,79 @@ test('Kling 4.0 text option does not replace 4.5 and uses server quotes in both 
     assert.equal(context.window.flowvidComputeCredits({model:k40Text,mode:'text_to_video',duration,resolution}),expected);
   }
   assert.equal(context.window.flowvidKling40TextCredits(5,'4k'),null);
+});
+
+const k45ref=require('../api/_lib/kling45-reference');
+const refEnv={...previewEnv,KLING45_REFERENCE_ENABLED:'true',VERCEL_ENV:'production',VERCEL_GIT_REPO_ID:'1242448862',VERCEL_GIT_COMMIT_REF:'main'};
+const refBase='https://jflpjsdjmlkmkqfahxwy.supabase.co/storage/v1/object/public/reference-images/'+k45ref.ownerPrefix(USER);
+const k45refBody=(overrides={})=>({model:kling45,mode:'reference_to_video',duration:5,resolution:'480p',aspect_ratio:'auto',generate_audio:true,prompt:'  @image_1 と @Image2 が「またね」と言う。\n カメラ固定。  ',reference_urls:[refBase+'a.png',refBase+'b.jpg'],estimated_credits:75,...overrides});
+const runK45ref=(overrides={},hooks={})=>runStart(k45refBody(overrides),{hooks:{env:refEnv,paidBalance:5000,...hooks}});
+test('Kling 4.5 reference makes exact price request then paid-only debit and dedicated provider call',async()=>{
+  const body=k45refBody();const r=await runK45ref();
+  assert.equal(r.res.code,202,JSON.stringify(r.res.body));
+  assert.deepEqual(r.calls.moderation[0].images,body.reference_urls);
+  assert.equal(r.calls.moderation[0].prompt,body.prompt);
+  const expected={prompt:body.prompt,images:body.reference_urls,duration:5,resolution:'480p',aspect_ratio:'auto'};
+  assert.deepEqual(r.calls.price,{model_id:k45ref.ENDPOINT,input:expected});
+  assert.deepEqual(r.providerCalls,[{url:'https://api.wavespeed.ai/api/v3/'+k45ref.ENDPOINT,payload:expected}]);
+  assert.equal(r.rpcCalls.filter(c=>c.name==='deduct_kling45_reference_paid_credits_atomic').length,1);
+  assert.equal(deductions(r).length,0);
+  assert.ok(r.events.indexOf('moderation')<r.events.indexOf('price'));
+  assert.ok(r.events.indexOf('price')<r.events.indexOf('reserve_generation_task'));
+});
+test('Kling 4.5 reference fails closed when disabled, preview-only, free-only, invalid input, or stale quote',async()=>{
+  for(const [body,hooks,error] of [
+    [{},{env:previewEnv},'kling45_reference_unavailable'],
+    [{},{env:{...refEnv,VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'codex/kling45-reference'}},'kling45_reference_unavailable'],
+    [{},{access:{freeCreditAccess:true,hasActiveSubscription:false}},'kling45_reference_paid_credits_required'],
+    [{reference_urls:[]},{},'kling45_reference_required'],
+    [{reference_urls:[refBase+'a.png',refBase+'a.png']},{},'kling45_reference_required'],
+    [{reference_urls:[refBase+'a.webp']},{},'kling45_reference_invalid_image'],
+    [{reference_urls:[refBase.replace(k45ref.ownerPrefix(USER),k45ref.ownerPrefix('someone-else'))+'a.png']},{},'kling45_reference_invalid_image'],
+    [{reference_video_url:'https://example.com/video.mp4'},{},'kling45_reference_unsupported'],
+    [{generate_audio:false},{},'kling45_reference_unsupported'],
+    [{resolution:'720p'},{},'invalid_resolution'],
+    [{duration:46},{},'invalid_duration'],
+    [{estimated_credits:76},{},'credit_cost_changed'],
+  ]){
+    const r=await runK45ref(body,hooks);assert.equal(r.res.body.error,error,JSON.stringify(r.res.body));noSideEffects(r);
+  }
+});
+test('Kling 4.5 reference price errors and increased upstream price never reserve, debit, or generate',async()=>{
+  for(const quote of [{model_id:'wrong'},{currency:'JPY'},{price:0.1,discounted_price:0.1},{price:999,discounted_price:0.33}]){
+    const r=await runK45ref({}, {quote});
+    assert.equal(r.res.code,503);assert.equal(r.rpcCalls.length,0);assert.equal(r.providerCalls.length,0);
+  }
+});
+test('Kling 4.5 ref preview exposes mode config without granting provider or paid access',async()=>{
+  const off=await runK45ref({},{method:'GET',env:previewEnv});assert.equal(off.res.body.kling45Reference,null);
+  const preview=await runK45ref({},{method:'GET',env:{VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'codex/kling45-reference'}});
+  assert.equal(preview.res.body.kling45Reference.viewOnly,true);noSideEffects(preview);
+  const prod=await runK45ref({},{method:'GET'});assert.equal(prod.res.body.kling45Reference.viewOnly,false);
+});
+test('Kling 4.5 ref failed generation refunds once with no old debit',async()=>{
+  const r=await runK45ref({}, {providerReject:true});
+  assert.equal(r.res.code,502);assert.equal(r.res.body.refunded,true);
+  assert.equal(r.rpcCalls.filter(c=>c.name==='refund_generation_task_atomic').length,1);
+  assert.equal(r.rpcCalls.filter(c=>c.name==='deduct_kling45_reference_paid_credits_atomic').length,1);
+});
+test('Kling 4.5 new reference option and quotes remain independent of text/image and Kling 4.0',async()=>{
+  const html=fs.readFileSync(path.resolve(__dirname,'../generate-prod.html'),'utf8');
+  const inline=fs.readFileSync(path.resolve(__dirname,'../flowvid-open-inline.js'),'utf8');
+  const options=[];const select={options,value:'',append:o=>options.push(o)};
+  const context={window:{},$:id=>id==='model'?select:null,mode:'reference_to_video',sbLocked:false,
+    syncComboWarning(){},updateCreditUi(){},document:{createElement(){return{remove(){options.splice(options.indexOf(this),1);}}}},
+    fetch:async()=>({ok:true,json:async()=>({kling45Reference:{creditsPerSecond:{'480p':15,'1080p':35},viewOnly:true},kling40Reference:{creditsPerSecond:{'720p':20,'1080p':30}}})})};
+  vm.createContext(context);
+  vm.runInContext(html.slice(html.indexOf('const KLING45_MODEL='),html.indexOf('const SEEDANCE_25_TURBO_MODEL='))+inline.slice(inline.indexOf('  function computeCredits('),inline.indexOf('  function calculateCredits()')),context);
+  await vm.runInContext('loadKling45Preview()',context);
+  const sync=()=>vm.runInContext('syncKling45ModelOption();syncKling40ReferenceOption();syncKling40TextOption();',context);
+  sync();assert.deepEqual(options.map(o=>o.value),[kling45,k40]);
+  for(const duration of [3,5,45])for(const resolution of ['480p','1080p']){
+    assert.equal(context.window.flowvidComputeCredits({model:kling45,mode:'reference_to_video',duration,resolution}),calculateVideoCreditCost({model:kling45,mode:'reference_to_video',duration,resolution}));
+  }
+  assert.equal(context.window.flowvidComputeCredits({model:kling45,mode:'reference_to_video',duration:5,resolution:'720p'}),null);
+  context.mode='text_to_video';sync();assert.deepEqual(options,[]);
+  context.mode='image_to_video';sync();assert.deepEqual(options,[]);
+  context.mode='reference_to_video';context.sbLocked=true;sync();assert.deepEqual(options,[]);
 });
