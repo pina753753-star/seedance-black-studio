@@ -10,17 +10,22 @@ const id = { type: 'string', minLength: 1, maxLength: 100 };
 function schema(properties, required = Object.keys(properties)) {
   return { type: 'object', properties, required, additionalProperties: false };
 }
+const baseInput = { prompt: string, model: { type: 'string', enum: MODELS }, duration: { type: 'integer', minimum: 1, maximum: 30 }, resolution: { type: 'string', enum: ['480p', '720p', '1080p'] }, aspect_ratio: { type: 'string', enum: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] } };
+const fileInput = schema({download_url:{type:'string',maxLength:8192},file_id:{type:'string',maxLength:256},mime_type:{type:'string',maxLength:128},file_name:{type:'string',maxLength:255}},['download_url','file_id']);
+const referenceTool = 'pina_estimate_reference_generation';
+const referenceUrls = {type:'array',minItems:1,maxItems:1,items:{type:'string',maxLength:2048}};
 const tools = [
   ['pina_get_balance', 'credits:read', schema({}), true],
   // Estimate stores a proposal for later human approval: not read-only.
-  ['pina_estimate_generation', 'generation:read', schema({ prompt: string, model: { type: 'string', enum: MODELS }, duration: { type: 'integer', minimum: 1, maximum: 30 }, resolution: { type: 'string', enum: ['480p', '720p', '1080p'] }, aspect_ratio: { type: 'string', enum: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] } }), false],
+  ['pina_estimate_generation', 'generation:read', schema(baseInput), false],
+  [referenceTool, 'generation:write', schema({...baseInput,file:fileInput}), false],
   ['pina_start_generation', 'generation:write', schema({ proposal_id: id, request_id: id }), false],
   ['pina_get_generation', 'generation:read', schema({ task_id: id }), false],
   ['pina_get_artifact', 'generation:read', schema({ task_id: id }), true]
 ].map(([name, scope, inputSchema, readOnly]) => ({
-  name, description: name === 'pina_start_generation' ? 'Start one previously human-approved generation; consumes credits. Never retry an uncertain start with a new request.' : name === 'pina_estimate_generation' ? 'Calculate credits and save a proposal. Does not approve or start generation.' : name === 'pina_get_generation' ? 'Poll the owned generation through Pina; may save output, finish watermarking or refund a failed task. Never starts a new generation.' : name,
-  inputSchema, securitySchemes: [{ type: 'oauth2', scopes: [scope] }],
-  annotations: { readOnlyHint: readOnly, destructiveHint: ['pina_start_generation','pina_get_generation'].includes(name), openWorldHint: ['pina_start_generation','pina_get_generation'].includes(name), idempotentHint: false }
+  name, description: name === referenceTool ? 'Import one ChatGPT image file, validate image safety, calculate credits and save a reference-video proposal. Does not approve or start generation.' : name === 'pina_start_generation' ? 'Start one previously human-approved generation; consumes credits. Never retry an uncertain start with a new request.' : name === 'pina_estimate_generation' ? 'Calculate credits and save a proposal. Does not approve or start generation.' : name === 'pina_get_generation' ? 'Poll the owned generation through Pina; may save output, finish watermarking or refund a failed task. Never starts a new generation.' : name,
+  inputSchema, ...(name === referenceTool ? {_meta:{'openai/fileParams':['file']}} : {}), securitySchemes: [{ type: 'oauth2', scopes: [scope] }],
+  annotations: { readOnlyHint: readOnly, destructiveHint: ['pina_start_generation','pina_get_generation'].includes(name), openWorldHint: [referenceTool,'pina_start_generation','pina_get_generation'].includes(name), idempotentHint: false }
 }));
 class ContractError extends Error { constructor(code) { super(code); this.code = code; } }
 const fail = code => { throw new ContractError(code); };
@@ -32,11 +37,17 @@ function validate(input, spec) {
     const p = spec.properties[key];
     if (p.type === 'string' && (typeof value !== 'string' || value.trim().length < (p.minLength || 1) || value.length > (p.maxLength || 2000))) fail('invalid_arguments');
     if (p.type === 'integer' && (!Number.isInteger(value) || value < p.minimum || value > p.maximum)) fail('invalid_arguments');
+    if (p.type === 'object') validate(value,p);
+    if (p.type === 'array') {
+      if (!Array.isArray(value) || value.length < p.minItems || value.length > p.maxItems) fail('invalid_arguments');
+      for (const item of value) validate({item},schema({item:p.items}));
+    }
     if (p.enum && !p.enum.includes(value)) fail('invalid_arguments');
   }
 }
 function createCore({ authenticate, store, backend, integrity, now = Date.now, createId = randomUUID, artifactHosts = [], approvalBaseUrl = null, approvalPath = '/approve', allowStart = true, authorizeStart = () => true, price = calculateVideoCreditCost }) {
   if (typeof authenticate !== 'function' || !store || !backend || typeof integrity?.sign !== 'function' || typeof integrity?.verify !== 'function') throw new Error('Adapters required');
+  const activeTools = tools.filter(t => t.name !== referenceTool || typeof backend.importReference === 'function');
   async function principal(context, scope) {
     // Only the trusted transport may supply context. Never taken from arguments.
     const p = await authenticate(context);
@@ -57,8 +68,8 @@ function createCore({ authenticate, store, backend, integrity, now = Date.now, c
     if (!q || q.userId !== p.userId) fail('not_found');
     if (q.expiresAt <= now()) fail('proposal_expired');
     try {
-      const estimateSchema = tools.find(t => t.name === 'pina_estimate_generation').inputSchema;
-      validate(q.input, schema({ ...estimateSchema.properties, mode: { type: 'string', enum: ['text_to_video'] } }));
+      const mode=q.input?.mode;
+      validate(q.input, schema({...baseInput,mode:{type:'string',enum:['text_to_video','reference_to_video']},...(mode==='reference_to_video'?{reference_urls:referenceUrls}:{})}));
     } catch (_) { fail('proposal_changed'); }
     if (!integrity.verify(q)) fail('proposal_changed');
     return q;
@@ -69,11 +80,11 @@ function createCore({ authenticate, store, backend, integrity, now = Date.now, c
     return task;
   }
   async function dispatch(name, args, context) {
-    const definition = tools.find(t => t.name === name);
+    const definition = activeTools.find(t => t.name === name);
     if (!definition) fail('unknown_tool');
     validate(args, definition.inputSchema);
     const p = await principal(context, definition.securitySchemes[0].scopes[0]);
-    if(name==='pina_start_generation'){
+    if(name==='pina_start_generation'||name===referenceTool){
       if(!allowStart)fail('generation_not_enabled');
       if(typeof authorizeStart!=='function'||authorizeStart(p)!==true)fail('generation_not_allowed');
     }
@@ -81,8 +92,8 @@ function createCore({ authenticate, store, backend, integrity, now = Date.now, c
       const a = await access(p);
       return { available_credits: a.availableCredits, watermark_required: a.watermarkRequired, models: MODELS.filter(model => a.models.includes(model)) };
     }
-    if (name === 'pina_estimate_generation') {
-      const options = validateVideoGenerationOptions({ ...args, mode: 'text_to_video' });
+    if (name === 'pina_estimate_generation' || name === referenceTool) {
+      const options = validateVideoGenerationOptions({ ...args, mode: name===referenceTool?'reference_to_video':'text_to_video' });
       if (!options.ok) fail(options.error);
       const input = { prompt: args.prompt.trim(), model: options.model, mode: options.mode, duration: options.duration, resolution: options.resolution, aspect_ratio: options.aspectRatio };
       const a = await access(p, true);
@@ -90,6 +101,11 @@ function createCore({ authenticate, store, backend, integrity, now = Date.now, c
       if (input.resolution === '1080p' && a.watermarkRequired) fail('resolution_subscription_required');
       const credits = price(input);
       if (!Number.isInteger(credits) || credits <= 0) fail('price_unavailable');
+      if(name===referenceTool){
+        const imported=await backend.importReference({userId:p.userId,file:args.file,model:input.model,mode:input.mode});
+        if(typeof imported!=='string'||!imported.startsWith('https://')||imported.length>2048)fail('reference_import_failed');
+        input.reference_urls=[imported];
+      }
       const q = { id: createId(), userId: p.userId, input, credits, watermarkRequired: a.watermarkRequired, expiresAt: now() + 600000, approved: false };
       q.fingerprint = integrity.sign(q);
       await store.createProposal(q);
@@ -118,7 +134,7 @@ function createCore({ authenticate, store, backend, integrity, now = Date.now, c
         // Production adapter must preserve existing auth/control/moderation,
         // reservation/atomic deduction/refund. This is NOT an HTTP passthrough.
         const { prompt, model, mode, duration, resolution, aspect_ratio } = q.input;
-        const input = { prompt, model, mode, duration, resolution, aspect_ratio };
+        const input = { prompt, model, mode, duration, resolution, aspect_ratio, ...(mode==='reference_to_video'?{reference_urls:[...q.input.reference_urls]}:{}) };
         const result = await backend.start({ userId: p.userId, input, expectedCredits: q.credits, watermarkRequired: q.watermarkRequired, requestId: args.request_id });
         if (!result || result.userId !== p.userId || typeof result.taskId !== 'string' || !result.taskId) throw new Error('Unconfirmed start');
         await store.complete(p.userId, args.request_id, result.taskId);
@@ -151,7 +167,7 @@ function createCore({ authenticate, store, backend, integrity, now = Date.now, c
     return { task_id: task.taskId, url: parsed.href, watermarked: url === task.watermarkedUrl };
   }
   return {
-    listTools: () => structuredClone(tools),
+    listTools: () => structuredClone(activeTools),
     async approvalView(proposalId, context) {
       const p = await principal(context, 'generation:write');
       return proposalFor(p, proposalId);
@@ -168,7 +184,7 @@ function createCore({ authenticate, store, backend, integrity, now = Date.now, c
     },
     // Local request dispatcher, NOT a complete MCP transport/server handshake.
     async handle(request, context) {
-      if (request?.method === 'tools/list') return { tools: structuredClone(tools) };
+      if (request?.method === 'tools/list') return { tools: structuredClone(activeTools) };
       if (request?.method !== 'tools/call') return { isError: true, content: [{ type: 'text', text: 'unsupported_method' }] };
       try {
         const data = await dispatch(request.params?.name, request.params?.arguments, context);
