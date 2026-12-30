@@ -24,15 +24,15 @@ async function defaultRequireAuth(req) {
   return requireConfirmedAuth(req);
 }
 
-async function authorizeAdmin(auth) {
+async function authorizeAdmin(auth, expectedEmail = ADMIN_EMAIL) {
   const email = String(
     auth?.user?.email || ''
   ).trim().toLowerCase();
 
   if (
     !auth?.user?.id ||
-    !ADMIN_EMAIL ||
-    email !== ADMIN_EMAIL
+    !expectedEmail ||
+    email !== expectedEmail
   ) {
     return { ok: false };
   }
@@ -46,7 +46,7 @@ async function authorizeAdmin(auth) {
   if (
     error ||
     data?.role !== 'admin' ||
-    String(data.email || '').trim().toLowerCase() !== ADMIN_EMAIL
+    String(data.email || '').trim().toLowerCase() !== expectedEmail
   ) {
     return { ok: false };
   }
@@ -316,6 +316,7 @@ function createHandler(dependencies = {}) {
 const handler = createHandler();
 
 module.exports = handler;
+module.exports.authorizeAdmin = authorizeAdmin;
 module.exports._test = {
   aggregateFinance,
   authorizeAdmin,

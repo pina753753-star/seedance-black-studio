@@ -100,6 +100,7 @@ async function requireConfirmedAuth(req) {
 module.exports = {
   EMAIL_NOT_CONFIRMED_MESSAGE,
   bearerToken,
+  serviceClient,
   isConfirmed,
   requireConfirmedAuth
 };
