@@ -57,7 +57,7 @@
             <input id="inviteCode" type="text" placeholder="招待コードを入力" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="64">
             <p class="fieldHint">コードをお持ちの場合は入力してください。招待コードが必要な場合は登録時にご案内します。</p>
           </div>
-          <div class="field" id="captchaField" hidden><div id="captchaWidget"></div></div>
+          <div class="field" id="captchaField" hidden><div id="captchaWidget"></div><p id="captchaFeedback" role="status" aria-live="polite" hidden></p><button type="button" id="captchaRetry" hidden>認証をやり直す</button></div>
           <button class="primary" id="submitBtn">ログインする</button>
           <div class="message" id="message"></div>
         </form>
@@ -99,8 +99,24 @@
     const captchaWidget=document.getElementById('captchaWidget');
     let captchaToken='';
     let captchaWidgetId;
-    window.flowvidCaptchaSuccess=function(token){captchaToken=token||'';};
-    window.flowvidCaptchaExpired=function(){captchaToken='';};
+    const captchaFeedback=document.getElementById('captchaFeedback');
+    const captchaRetry=document.getElementById('captchaRetry');
+    function showCaptchaFeedback(text, retry=false){
+      captchaFeedback.textContent=text;
+      captchaFeedback.hidden=!text;
+      captchaRetry.hidden=!retry;
+    }
+    window.flowvidCaptchaSuccess=function(token){captchaToken=token||'';showCaptchaFeedback('');};
+    window.flowvidCaptchaExpired=function(){captchaToken='';showCaptchaFeedback('認証の有効期限が切れました。もう一度認証してください。',true);};
+    window.flowvidCaptchaError=function(errorCode){
+      captchaToken='';
+      const code=String(errorCode||'');
+      const safeCode=/^[0-9]{6}$/.test(code)?code:'unknown';
+      const configuration=['110100','110110','110200','400020','400021','400070'].includes(safeCode);
+      showCaptchaFeedback((configuration?'認証サービスの設定に問題があります。運営へお問い合わせください。':'本人確認に失敗しました。再試行しても失敗する場合は運営へお問い合わせください。')+'（エラーコード: '+safeCode+'）',!configuration);
+      return true;
+    };
+    captchaRetry.addEventListener('click',()=>{showCaptchaFeedback('認証を確認しています…');resetCaptcha();});
     if(turnstileSiteKey&&captchaField&&captchaWidget){
       captchaField.hidden=false;
     }
@@ -112,7 +128,9 @@
         size:'flexible',
         callback:window.flowvidCaptchaSuccess,
         'expired-callback':window.flowvidCaptchaExpired,
-        'error-callback':window.flowvidCaptchaExpired
+        'timeout-callback':window.flowvidCaptchaExpired,
+        'error-callback':window.flowvidCaptchaError,
+        retry:'never'
       });
     };
     function resetCaptcha(){
