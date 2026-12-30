@@ -69,6 +69,7 @@
   <script src="./auth-config.js?v=4a1f0c1"></script>
   <script src="./auth-guard.js?v=2"></script>
   <script src="./mcp-return.js"></script>
+  <script src="./acquisition.js?v=1"></script>
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?onload=flowvidTurnstileReady&amp;render=explicit" defer></script>
   <script>
     let mode='login';
@@ -313,6 +314,7 @@
           result=await client.auth.signInWithPassword(loginOptions?{email:mail,password:pass,options:loginOptions}:{email:mail,password:pass});
         }else{
           const signupData={birth_date:birthDate.value};
+          try { const source=window.PinaAcquisition?.currentSource(); if(source&&source!=='unknown')signupData.pina_acquisition_source_v1=source; } catch (_) {}
           if(inviteCodeHash)signupData.invite_code_hash=inviteCodeHash;
           const signupOptions={emailRedirectTo:'https://www.pinastudio.jp/profile.html',data:signupData};
           if(turnstileSiteKey)signupOptions.captchaToken=captchaToken;

@@ -1,0 +1,42 @@
+name: Acquisition isolated release check
+on:
+  push:
+    branches: [codex/acquisition-analytics]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    if: github.repository == 'pina753753-star/seedance-black-studio' && github.ref == 'refs/heads/codex/acquisition-analytics'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: pina_acquisition_fixture
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pina_acquisition_fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install project dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Acquisition, admin and unchanged auth/price/generation regression
+        run: node --test tests/acquisition.test.js tests/admin-finance.test.js tests/admin-error-notifications.test.js tests/creator-identity.test.js tests/auth-initial-session-race.test.js tests/auth-transient-recovery.test.js tests/invite-code-api.test.js tests/invite-code-credit-condition.test.js tests/invite-code-migration.test.js tests/seedance20-480p-pricing.test.js tests/seedance26-buyer-ui.test.cjs tests/standalone-seedance-watermark.test.js
+      - name: Install pinned isolated test packages
+        run: npm install --prefix "$RUNNER_TEMP/pina-acq-fixture" --no-audit --no-fund --save-exact pg@8.16.3 playwright@1.58.2
+      - name: Isolated real PostgreSQL aggregate and RLS grants
+        run: NODE_PATH="$RUNNER_TEMP/pina-acq-fixture/node_modules" PINA_LOCAL_POSTGRES_FIXTURE=true node tests/acquisition-db.cjs
+      - name: Chromium fixture installation
+        run: '"$RUNNER_TEMP/pina-acq-fixture/node_modules/.bin/playwright" install --with-deps chromium'
+      - name: Synthetic phone and desktop verification
+        run: NODE_PATH="$RUNNER_TEMP/pina-acq-fixture/node_modules" PINA_USE_PLAYWRIGHT_CHROMIUM=true node tests/acquisition-browser.cjs
+      - name: Production static build contract
+        run: npm run build
