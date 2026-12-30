@@ -36,7 +36,8 @@ function pathBelongsToUser(path, userId) {
   return typeof path === 'string' && path.startsWith(prefix) && path.length > prefix.length;
 }
 
-module.exports = async function handler(req, res) {
+function createHandler(authenticate = requireConfirmedAuth) {
+return async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ ok: false, error: 'POST only' });
   }
@@ -49,7 +50,7 @@ module.exports = async function handler(req, res) {
     return res.status(500).json({ ok: false, error: 'Missing Supabase environment variables' });
   }
 
-  const auth = await requireConfirmedAuth(req);
+  const auth = await authenticate(req);
   if (!auth.ok) {
     return res.status(auth.status).json(auth.body);
   }
@@ -219,3 +220,6 @@ module.exports = async function handler(req, res) {
     return res.status(500).json({ ok: false, error: error.message || String(error) });
   }
 };
+}
+module.exports = createHandler();
+module.exports.createHandler = createHandler;
