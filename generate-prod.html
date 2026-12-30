@@ -41,11 +41,13 @@
 #sbSection[hidden]{display:none!important}
 </style>
 <script defer src="./acquisition.js?v=1"></script>
+<link rel="stylesheet" href="./assets/brand/model-discovery.css?v=1">
 </head>
 <body>
 <main class="wrap">
 <header class="top"><a class="brand" href="./index.html"><img src="/assets/brand/pina-logo-header-full.png" alt="Pina Studio" style="height:auto;width:120px;display:block"></a><button class="home" id="menuBtn">☰</button></header>
 
+<section class="pina-discovery-generator" data-pina-model-generator aria-label="使える動画生成モデル"><p class="pina-discovery-gen-title">使えるモデル · タップで選択</p><div data-discovery-gen-spotlight></div><div class="pina-discovery-gen-list" data-discovery-gen-list></div><p class="pina-discovery-gen-status" data-discovery-gen-status role="status">選択したモードで利用できるモデルを表示します。消費クレジットは作成前に確認できます。</p></section>
 <!-- 絵コンテは入力・復元を含め非表示。DOM・機能本体・保存済みデータは残す。動画編集は従来どおり入口のみ非表示。 -->
 <div class="tabs">
   <button data-mode="reference_to_video" id="referenceTab">リファレンス</button>
@@ -233,6 +235,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="./auth-config.js?v=4a1f0c1"></script>
 <script src="./auth-guard.js?v=2"></script>
+<script src="./model-discovery.js?v=1"></script>
 <script>
 window.FlowVidAuthGuard.requireConfirmedUser(window.flowvidSupabaseClient?.());
 </script>
@@ -519,6 +522,7 @@ async function loadKling45Preview(){
       kling40ReferenceRates=refRates;kling40ReferenceViewOnly=ref.viewOnly===true;
     }
     syncComboWarning();updateCreditUi();
+    try { window.PinaModelDiscovery?.setAvailability(configs); if(window.PinaModelDiscovery?.hasPendingIntent() && await getToken())window.PinaModelDiscovery.applyPendingIntent(); } catch(_) {}
   }catch(_){}
 }
 const SEEDANCE_25_TURBO_MODEL='bytedance/seedance-2.5';
@@ -1855,7 +1859,7 @@ if(!sbRestored){
   // 最初からvideo_editへ復元する。
   if(q==='video_edit'){onVideoEditTab()}else{setMode(['image_to_video','text_to_video','storyboard','reference_to_video'].includes(q)?q:'text_to_video')}
 }
-renderAssets();syncReferenceAudioUi();syncReferenceDanceUi();syncComboWarning();updateCreditUi();loadGenerationPlan();loadReferenceDanceAccess();loadKling45Preview();
+renderAssets();syncReferenceAudioUi();syncReferenceDanceUi();syncComboWarning();updateCreditUi();loadGenerationPlan();loadReferenceDanceAccess();try{window.PinaModelDiscovery?.bindGenerator()}catch(_){}loadKling45Preview();
 
 // ---- pending tasks ----
 const _pendingPollers={};
