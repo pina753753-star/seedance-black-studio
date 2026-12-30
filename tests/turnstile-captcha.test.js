@@ -94,3 +94,14 @@ test('Secret key用の環境変数や値をクライアント実装へ追加し�
   ].join('\n');
   assert.doesNotMatch(changedSources, /TURNSTILE_SECRET_KEY|turnstileSecretKey/);
 });
+
+test('通常・管理者ログインの失敗コードを表示し認証を再試行できるが、CAPTCHA tokenは解除しない', () => {
+  for (const source of [loginSource,adminLoginSource]) {
+    assert.match(source, /id="captchaFeedback" role="status" aria-live="polite"/);
+    assert.match(source, /function\(errorCode\)\{\s*captchaToken='';/);
+    assert.match(source, /'error-callback':window\.flowvidCaptchaError/);
+    assert.match(source, /'timeout-callback':window\.flowvidCaptchaExpired/);
+    assert.match(source, /captchaRetry\.addEventListener\('click',.*resetCaptcha\(\)/);
+    assert.match(source, /if\(turnstileSiteKey&&!captchaToken\)/);
+  }
+});

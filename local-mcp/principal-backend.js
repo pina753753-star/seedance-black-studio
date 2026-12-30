@@ -1,5 +1,6 @@
 'use strict';
 const {createExistingApiBackend}=require('./existing-api-backend');
+const {createReferenceImporter,parseHosts}=require('./reference-import');
 const {isConfirmed}=require('../api/_lib/confirmed-auth');
 // Private in-process requests only. No HTTP header or body can inject identity.
 function createPrincipalBackend({db,startModule,statusModule,pricedModule,timeoutMs}){
@@ -13,6 +14,14 @@ function createPrincipalBackend({db,startModule,statusModule,pricedModule,timeou
  };
  const startHandler=pricedModule.createHandler(startModule.createHandler(authenticate));
  const statusHandler=statusModule.createHandler(authenticate);
- return createExistingApiBackend({resolveAccount,bindRequest:(req,auth)=>identities.set(req,auth),startHandler,statusHandler,timeoutMs});
+ const bindRequest=(req,auth)=>identities.set(req,auth);
+ const backend=createExistingApiBackend({resolveAccount,bindRequest,startHandler,statusHandler,timeoutMs});
+ const hosts=parseHosts(process.env.PINA_MCP_FILE_DOWNLOAD_HOSTS);
+ if(hosts.size&&process.env.SUPABASE_URL){
+  const {createHandler}=require('../api/reference-image-confirm-upload');
+  const importer=createReferenceImporter({hosts,resolveAccount,bindRequest,confirmHandler:createHandler(authenticate),storageOrigin:process.env.SUPABASE_URL});
+  if(importer)backend.importReference=importer;
+ }
+ return backend;
 }
 module.exports={createPrincipalBackend};

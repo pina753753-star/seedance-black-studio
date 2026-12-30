@@ -6,7 +6,7 @@ const { createMockStore } = require('../local-mcp/mock-store');
 const { calculateVideoCreditCost } = require('../api/_lib/video-pricing');
 const { createQuoteIntegrity } = require('../local-mcp/quote-integrity');
 const INPUT = { prompt: 'A paper boat at sunset', model: 'bytedance/seedance-2.0', duration: 5, resolution: '720p', aspect_ratio: '16:9' };
-function fixture() {
+function fixture({importReference,authorizeStart}={}) {
   let time = 1000, seq = 0;
   const scopes = ['credits:read', 'generation:read', 'generation:write'];
   const identities = new Map([
@@ -16,6 +16,7 @@ function fixture() {
   const state = { starts: [], credits: 1000, watermark: true, allowed: true, priceExtra: 0, tasks: new Map(), startError: false, active: false };
   const store = createMockStore();
   const backend = {
+    ...(importReference?{importReference}:{}),
     async readAccess(userId) { return { userId, allowed: state.allowed, availableCredits: state.credits, watermarkRequired: state.watermark, models: [INPUT.model, 'bytedance/seedance-2.0-fast', 'bytedance/seedance-2.5-standard', 'bytedance/seedance-2.5'] }; },
     async start(request) {
       state.starts.push(request);
@@ -30,7 +31,7 @@ function fixture() {
     },
     async readSnapshot(userId, taskId) { return state.tasks.get(taskId); }
   };
-  const app = createCore({ integrity:createQuoteIntegrity(Buffer.alloc(32,7)), authenticate: async context => identities.get(context?.testIdentity), store, backend, now: () => time, createId: () => `proposal-${++seq}`, artifactHosts: ['artifacts.example.test'], price: input => calculateVideoCreditCost(input) + state.priceExtra });
+  const app = createCore({ ...(authorizeStart?{authorizeStart}:{}), integrity:createQuoteIntegrity(Buffer.alloc(32,7)), authenticate: async context => identities.get(context?.testIdentity), store, backend, now: () => time, createId: () => `proposal-${++seq}`, artifactHosts: ['artifacts.example.test'], price: input => calculateVideoCreditCost(input) + state.priceExtra });
   const context = user => ({ testIdentity: user });
   const call = (name, args = {}, user = 'alice') => app.dispatch(name, args, context(user));
   const estimate = (user = 'alice', input = INPUT) => call('pina_estimate_generation', input, user);
@@ -281,4 +282,44 @@ test('1080p quote requires active subscription and expiry rejects start without 
  h.state.watermark=false;const q=await h.estimate('alice',input);await h.approve(q);
  h.state.watermark=true;await rejects(()=>h.start(q),'resolution_subscription_required');
  assert.equal(h.state.starts.length,0);assert.equal(h.state.credits,1000);
+});
+
+const IMAGE_URL='https://storage.example.test/storage/v1/object/public/reference-images/seedance/image.png';
+const IMAGE_FILE={file_id:'file_test',download_url:'https://files.example.test/file?temporary=secret',mime_type:'image/png',file_name:'character.png'};
+test('file tool declares ChatGPT file params, signs a reference quote, and forwards only approved stored references',async()=>{
+ let calls=[];
+ const h=fixture({importReference:async v=>{calls.push(v);return IMAGE_URL}});
+ const tool=h.app.listTools().find(t=>t.name==='pina_estimate_reference_generation');
+ assert.deepEqual(tool._meta['openai/fileParams'],['file']);
+ assert.deepEqual(tool.inputSchema.properties.file.required,['download_url','file_id']);
+ const q=await h.call(tool.name,{...INPUT,file:IMAGE_FILE});
+ assert.equal(q.input.mode,'reference_to_video');
+ assert.deepEqual(q.input.reference_urls,[IMAGE_URL]);
+ assert.equal(q.credits,calculateVideoCreditCost(q.input));
+ assert.equal(calls[0].userId,'alice');
+ assert.ok(!JSON.stringify(q).includes('temporary=secret'));
+ assert.equal(h.state.starts.length,0);
+ await rejects(()=>h.start(q),'approval_required');
+ await h.approve(q);
+ await h.start(q);
+ assert.deepEqual(h.state.starts[0].input.reference_urls,[IMAGE_URL]);
+ assert.equal(h.state.starts[0].input.file,undefined);
+});
+test('reference estimation rejects invalid files and unauthorized users before import',async()=>{
+ let imported=0;
+ const h=fixture({importReference:async()=>{imported++;return IMAGE_URL},authorizeStart:p=>p.userId==='alice'});
+ const tool='pina_estimate_reference_generation';
+ await rejects(()=>h.call(tool,{...INPUT,file:{...IMAGE_FILE,other:'invalid'}}),'invalid_arguments');
+ await rejects(()=>h.call(tool,{...INPUT,file:{file_id:'x'}}),'invalid_arguments');
+ await rejects(()=>h.call(tool,{...INPUT,file:IMAGE_FILE},'bob'),'generation_not_allowed');
+ assert.equal(imported,0);
+});
+test('reference URLs are signed; replacement after approval is blocked before provider start',async()=>{
+ const h=fixture({importReference:async()=>IMAGE_URL});
+ const q=await h.call('pina_estimate_reference_generation',{...INPUT,file:IMAGE_FILE});
+ await h.approve(q);
+ const read=h.store.getProposal;
+ h.store.getProposal=async id=>{const saved=await read(id);saved.input.reference_urls[0]='https://other.example.test/swapped.png';return saved};
+ await rejects(()=>h.start(q),'proposal_changed');
+ assert.equal(h.state.starts.length,0);
 });
