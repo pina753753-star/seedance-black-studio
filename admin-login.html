@@ -15,7 +15,7 @@
 <main class="wrap">
 <header class="top"><a class="brand" href="./index.html"><div class="logo">▶</div><div><small>AI VIDEO STUDIO</small><b>FlowVid Studio</b></div></a><a class="back" href="./login.html">通常ログイン</a></header>
 <section class="hero"><p>ADMIN LOGIN</p><h1>管理者ログイン入口</h1><div class="lead">管理者ダッシュボードへ入る前に、管理者メールとパスワードを確認します。</div><div class="secure"><div>✓ 管理者メールだけ許可</div><div>✓ 既にログイン済みでも、この入口では自動移動しません</div><div>✓ 管理画面はログイン後に開きます</div></div></section>
-<section class="card"><form id="adminForm"><div class="field"><label>管理者メールアドレス</label><input id="email" type="email" placeholder="admin@example.com" autocomplete="email" required></div><div class="field"><label>パスワード</label><input id="password" type="password" placeholder="管理者パスワード" autocomplete="current-password" required></div><div class="field" id="captchaField" hidden><div id="captchaWidget"></div></div><button id="submitBtn">管理者としてログイン</button><a class="action ghost" href="./admin.html">ログイン済みなら管理画面へ</a><div class="message" id="message"></div><div class="notice">通常ログイン済みの状態でも、ここでは管理者入口画面を表示します。管理者確認後に admin.html へ進みます。</div></form></section>
+<section class="card"><form id="adminForm"><div class="field"><label>管理者メールアドレス</label><input id="email" type="email" placeholder="admin@example.com" autocomplete="email" required></div><div class="field"><label>パスワード</label><input id="password" type="password" placeholder="管理者パスワード" autocomplete="current-password" required></div><div class="field" id="captchaField" hidden><div id="captchaWidget"></div><p id="captchaFeedback" role="status" aria-live="polite" hidden></p><button type="button" id="captchaRetry" hidden>認証をやり直す</button></div><button id="submitBtn">管理者としてログイン</button><a class="action ghost" href="./admin.html">ログイン済みなら管理画面へ</a><div class="message" id="message"></div><div class="notice">通常ログイン済みの状態でも、ここでは管理者入口画面を表示します。管理者確認後に admin.html へ進みます。</div></form></section>
 <p class="note">このページはメニューには出さない管理者専用URLです。</p>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -37,8 +37,24 @@ let captchaToken='';
 let captchaWidgetId;
 function setMsg(text,type='error'){msg.textContent=text;msg.className='message show '+type;}
 function isAdmin(mail){return admins.includes(String(mail||'').toLowerCase())}
-window.flowvidCaptchaSuccess=function(token){captchaToken=token||'';};
-window.flowvidCaptchaExpired=function(){captchaToken='';};
+const captchaFeedback=document.getElementById('captchaFeedback');
+const captchaRetry=document.getElementById('captchaRetry');
+function showCaptchaFeedback(text, retry=false){
+  captchaFeedback.textContent=text;
+  captchaFeedback.hidden=!text;
+  captchaRetry.hidden=!retry;
+}
+window.flowvidCaptchaSuccess=function(token){captchaToken=token||'';showCaptchaFeedback('');};
+window.flowvidCaptchaExpired=function(){captchaToken='';showCaptchaFeedback('認証の有効期限が切れました。もう一度認証してください。',true);};
+window.flowvidCaptchaError=function(errorCode){
+  captchaToken='';
+  const code=String(errorCode||'');
+  const safeCode=/^[0-9]{6}$/.test(code)?code:'unknown';
+  const configuration=['110100','110110','110200','400020','400021','400070'].includes(safeCode);
+  showCaptchaFeedback((configuration?'認証サービスの設定に問題があります。運営へお問い合わせください。':'本人確認に失敗しました。再試行しても失敗する場合は運営へお問い合わせください。')+'（エラーコード: '+safeCode+'）',!configuration);
+  return true;
+};
+captchaRetry.addEventListener('click',()=>{showCaptchaFeedback('認証を確認しています…');resetCaptcha();});
 if(turnstileSiteKey&&captchaField&&captchaWidget){captchaField.hidden=false;}
 window.flowvidTurnstileReady=function(){
   if(!turnstileSiteKey||!captchaWidget||!window.turnstile||captchaWidgetId!==undefined)return;
@@ -48,7 +64,9 @@ window.flowvidTurnstileReady=function(){
     size:'flexible',
     callback:window.flowvidCaptchaSuccess,
     'expired-callback':window.flowvidCaptchaExpired,
-    'error-callback':window.flowvidCaptchaExpired
+    'timeout-callback':window.flowvidCaptchaExpired,
+    'error-callback':window.flowvidCaptchaError,
+    retry:'never'
   });
 };
 function resetCaptcha(){
