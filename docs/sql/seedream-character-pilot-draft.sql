@@ -1,4 +1,13 @@
 begin;
+create table public.seedream_character_pilot_control (
+  control_key text primary key check(control_key='owner_pilot'),
+  owner_id uuid not null references public.profiles(id) on delete cascade,
+  enabled boolean not null default false,
+  updated_at timestamptz not null default now()
+);
+alter table public.seedream_character_pilot_control enable row level security;
+revoke all on public.seedream_character_pilot_control from public,anon,authenticated;
+grant select,insert,update,delete on public.seedream_character_pilot_control to service_role;
 create table public.seedream_character_pilot_requests (
   id uuid primary key,
   user_id uuid not null references public.profiles(id) on delete cascade,

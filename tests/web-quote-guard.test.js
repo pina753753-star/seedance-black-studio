@@ -29,6 +29,7 @@ async function runStart(bodyOverrides = {}, { balance = 5000, hooks = {} } = {})
       if (isUpdate) return { data: [{ id: 'task-1' }], error: null };
       if (table === 'credit_balances') return { data: { free_credits: balance, ...(hooks.paidBalance ? {subscription_credits:hooks.paidBalance}: {}) }, error: null };
       if (table === 'profiles') return { data: { id: USER, email: 'user@example.test', role: hooks.characterPilot ? 'admin' : 'user' }, error: null };
+      if (table === realCharacter.CONTROL && hooks.characterPilot) return {data:{owner_id:USER,enabled:true},error:null};
       if (table === realCharacter.TABLE && hooks.characterPilot) return {data:hooks.characterPilot.row,error:null};
       throw new Error(`Unexpected read: ${table}`);
     };
@@ -52,7 +53,7 @@ async function runStart(bodyOverrides = {}, { balance = 5000, hooks = {} } = {})
   const stubs = {
     '@supabase/supabase-js': { createClient() { throw new Error('Unexpected live client'); } },
     './confirmed-auth.js': { requireConfirmedAuth: async () => ({ ok: true, user: { id: USER, email: 'user@example.test' }, supabase: db }) },
-    './seedream-character-pilot': { ...realCharacter, verifyVideoAsset:(db,user,body)=>realCharacter.verifyVideoAsset(db,user,body,hooks.characterPilot?.env||{}) },
+    './seedream-character-pilot': { ...realCharacter, verifyVideoAsset:(db,user,body)=>realCharacter.verifyVideoAsset(db,user,body,hooks.characterPilot?.env||{}),authorize:(db,user)=>realCharacter.authorize(db,user,hooks.characterPilot?.env||{}) },
     './openai-moderation.js': { moderateGeneratedCharacterImage:async(image)=>{events.push('character-image-moderation');calls.characterImage=image;return hooks.characterPilot?.imageSafety||{ok:true,flagged:false,checkedImageCount:1}}, moderateContent: async (prompt, images) => { events.push('moderation'); calls.moderation.push({ prompt, images }); return { ok: true, categories: [] }; } },
     './moderation-decision.js': { resolveModerationDecision: async () => hooks.moderationDecision || ({ ok: true, allow: true }) },
     './generation-control.js': { checkGenerationControl: async () => ({ ok: true }) },

@@ -39,6 +39,7 @@ function createHandler(dep={}){
    }
    // Recheck the global stop after taking the reserved trial slot.
    const pre=await control(db);if(!pre.ok){await finish('rejected');return res.status(pre.status).json(pre.body)}
+   if(!await p.authorize(db,user,env)){await finish('rejected');return error(res,403,'pilot_disabled','運営者検証は停止中です。')}
    try{
     const r=await fetcher(p.IMAGE_API,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+env.OPENROUTER_API_KEY,'Content-Type':'application/json'},body:JSON.stringify(request),signal:AbortSignal.timeout(90000)});
     if(!r.ok){await finish('uncertain');return error(res,502,'image_failed','提供元が参考画像の作成を完了できませんでした。再送信はしていません。')}

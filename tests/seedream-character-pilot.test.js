@@ -10,9 +10,10 @@ const user={id:OWNER,email:'owner@example.invalid'},image='iVBORw0KGgoAAAANSUhEU
 const asset=p.dataUrlImage('data:image/png;base64,'+image);
 const price={id:p.MODEL,endpoints:[{provider_slug:'seed',pricing:[{billable:'output_image',unit:'image',cost_usd:0.02}],supported_parameters:{resolution:{values:['1K']},output_format:{values:['jpeg']}}}]};
 const body={requestId:ID,description:'架空の成人の掃除スタッフ3人',originalCharacters:true,confirmPilotCostUsd:0.02};
-function mock({who=user,role='admin',responseCost=0.02,replyImage=image,changedPrice=false,marked=false,failOutput=false,denyControl=false,duplicate=false,failProvider=false}={}){
+function mock({who=user,role='admin',responseCost=0.02,replyImage=image,changedPrice=false,marked=false,failOutput=false,denyControl=false,pilotControl=true,duplicate=false,failProvider=false}={}){
  const calls=[],rows=new Map();
  const db={from(table){
+  if(table===p.CONTROL)return {select(){return{eq(){return{maybeSingle:async()=>({data:pilotControl?{owner_id:OWNER,enabled:true}:null})}}}}};
   if(table==='profiles')return {select(){return{eq(){return{maybeSingle:async()=>({data:{id:who.id,email:who.email,role}})}}}}};
   assert.equal(table,p.TABLE);
   return {
@@ -40,7 +41,7 @@ test('feature disabled outside approved owner production, no network or auth cal
  }
 });
 test('non-owner or non-admin denied',async()=>{
- for(const m of [mock({who:{...user,id:other}}),mock({role:'user'})]){
+ for(const m of [mock({who:{...user,id:other}}),mock({role:'user'}),mock({pilotControl:false})]){
   const r=await run(m);assert.equal(r.statusCode,403);assert.deepEqual(m.calls,[]);
  }
 });

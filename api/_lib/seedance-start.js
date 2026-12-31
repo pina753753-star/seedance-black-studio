@@ -1202,6 +1202,9 @@ return async function handler(req, res) {
     // after reservation/deduction, restore the exact credit pools and mark the
     // task failed in one idempotent DB transaction before returning.
     const preSendControl = await checkGenerationControl(db);
+    if(characterReference.asset && preSendControl.ok && !await characterPilot.authorize(db,user)){
+      Object.assign(preSendControl,{ok:false,status:503,body:{ok:false,error:'character_pilot_disabled',message:'運営者検証は停止中です。'}});
+    }
     if (!preSendControl.ok) {
       let refundData = null;
       let refundError = null;

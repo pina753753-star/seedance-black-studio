@@ -10,16 +10,23 @@ const MAX_BYTES=2*1024*1024;
 const TTL_MS=60*60*1000;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const TABLE='seedream_character_pilot_requests';
+const CONTROL='seedream_character_pilot_control';
 const bad=(status,error,message)=>({ok:false,status,error,message});
 function enabled(env=process.env){
- return env.SEEDREAM_CHARACTER_PILOT_ENABLED==='true' && env.VERCEL_ENV==='production'
-  && env.VERCEL_GIT_COMMIT_REF==='main' && UUID.test(String(env.SEEDREAM_CHARACTER_PILOT_OWNER_ID||''));
+ // Deployment boundary remains mandatory. A service-role-only database switch
+ // is authoritative; missing/disabled rows fail closed. Optional env=false is an extra kill switch.
+ return env.SEEDREAM_CHARACTER_PILOT_ENABLED!=='false' && env.VERCEL_ENV==='production'
+  && env.VERCEL_GIT_COMMIT_REF==='main';
 }
 async function authorize(db,user,env=process.env){
- if(!enabled(env)||!user?.id||user.id!==env.SEEDREAM_CHARACTER_PILOT_OWNER_ID)return false;
- const {data,error}=await db.from('profiles').select('id,email,role').eq('id',user.id).maybeSingle();
- return !error&&data?.id===user.id&&data.role==='admin'&&Boolean(user.email)
+ if(!enabled(env)||!UUID.test(String(user?.id||'')))return false;
+ try{
+  const control=await db.from(CONTROL).select('owner_id,enabled').eq('control_key','owner_pilot').maybeSingle();
+  if(control.error||control.data?.enabled!==true||control.data?.owner_id!==user.id)return false;
+  const {data,error}=await db.from('profiles').select('id,email,role').eq('id',user.id).maybeSingle();
+  return !error&&data?.id===user.id&&data.role==='admin'&&Boolean(user.email)
    &&String(data.email||'').trim().toLowerCase()===String(user.email).trim().toLowerCase();
+ }catch(_){return false;}
 }
 function canonicalImage(b64,mime){
  if(!['image/jpeg','image/png'].includes(mime)||typeof b64!=='string'||b64.length===0||
@@ -82,5 +89,5 @@ async function verifyVideoAsset(db,user,body,env=process.env,now=Date.now()){
   return bad(400,'invalid_character_asset','参考画像の有効期限または作成記録を確認できません。');
  return {ok:true,asset:input.image};
 }
-module.exports={MODEL,IMAGE_API,PRICE_API,PRICE_USD,MAX_BYTES,TTL_MS,TABLE,enabled,authorize,validateCreate,
+module.exports={MODEL,IMAGE_API,PRICE_API,PRICE_USD,MAX_BYTES,TTL_MS,TABLE,CONTROL,enabled,authorize,validateCreate,
  imageRequest,priceMatches,extractImage,dataUrlImage,dayJst,videoInput,verifyVideoAsset};
