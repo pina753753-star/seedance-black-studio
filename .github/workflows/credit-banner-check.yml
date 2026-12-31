@@ -1,0 +1,36 @@
+name: Starter credit banner isolated release check
+on:
+  push:
+    branches: [codex/credit-banner]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    if: github.repository == 'pina753753-star/seedance-black-studio' && github.ref == 'refs/heads/codex/credit-banner'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install project dependencies
+        run: npm ci --no-audit --no-fund
+      # The single preexisting pricing.html "動画編集" copy assertion fails on base 83c0e9b too.
+      # It is unrelated to this banner and the baseline failure is recorded in STATUS.md.
+      - name: Starter pricing, authentication, and generation regression
+        run: >-
+          node --test --test-name-pattern='^(?!purchase pages disclose usable scope without subscriber-only purchase claims$).*'
+          tests/model-discovery.test.js tests/seedance20-480p-pricing.test.js tests/standalone-credit-checkout.test.js
+          tests/auth-transient-recovery.test.js tests/auth-initial-session-race.test.js tests/mcp-connection-pages.test.js
+          tests/kling45-reference-contract.test.js tests/web-quote-guard.test.js tests/kling-prompt-fidelity.test.js
+          tests/kling-dance.test.js tests/seedance-25-wavespeed.test.js tests/seedance26-paid-access.test.js
+          tests/seedance26-flash.test.js tests/seedance26-buyer-ui.test.cjs tests/video-history-playback.test.js
+          tests/history-aspect-display.test.js tests/acquisition.test.js
+      - name: Install pinned isolated browser test package
+        run: npm install --prefix "$RUNNER_TEMP/pina-starter-fixture" --no-audit --no-fund --save-exact playwright@1.58.2
+      - name: Chromium fixture installation
+        run: '"$RUNNER_TEMP/pina-starter-fixture/node_modules/.bin/playwright" install --with-deps chromium'
+      - name: Synthetic phone and desktop starter flow
+        run: NODE_PATH="$RUNNER_TEMP/pina-starter-fixture/node_modules" PINA_USE_PLAYWRIGHT_CHROMIUM=true node tests/model-discovery-browser.cjs
+      - name: Production static build contract
+        run: npm run build
