@@ -7,6 +7,7 @@ const STARTER_KEY='seedance20fast', STARTER_PATH='./generate-prod.html?mode=text
 const catalog=[
  {key:'seedance26',id:'bytedance/seedance-2.6',name:'Seedance 2.6',maker:'ByteDance Seed',description:'映像も音声も、ひとつのプロンプトから。',spec:'最大30秒・最大4K¹',color:'blue',fresh:true,available:c=>c?.seedance26?.visible===true,mode:()=> 'text_to_video'},
  {key:'seedance26flash',id:'bytedance/seedance-2.6-flash',name:'Seedance 2.6 Flash',maker:'ByteDance Seed',description:'アイデアをすばやく形にする軽量モデル。',spec:'480pから・最大30秒',color:'blue',fresh:true,available:c=>c?.seedance26Flash?.visible===true,mode:()=> 'text_to_video'},
+ {key:'happywan',id:'alibaba/happywan',name:'HappyWan',maker:'Alibaba',description:'音声付きの動画を生成。',spec:'480p〜1080p・最大45秒¹',color:'purple',fresh:false,available:c=>c?.happywan?.visible===true&&c?.happywan?.viewOnly===false,mode:()=> 'text_to_video'},
  {key:'kling45',id:'kwaivgi/kling-v4.5-preview',name:'Kling 4.5 Preview',maker:'Kuaishou',description:'動きやカメラワークを表現。',spec:'最大45秒・音声付き',color:'purple',fresh:true,available:c=>validRates(c?.kling45,['480p','1080p'],45)||validRates(c?.kling45Reference,['480p','1080p'],45),mode:c=>validRates(c?.kling45,['480p','1080p'],45)?'text_to_video':'reference_to_video'},
  {key:'kling40',id:'kwaivgi/kling-v4.0/text-to-video',referenceId:'kwaivgi/kling-v4.0/reference-to-video',name:'Kling 4.0',maker:'Kuaishou',spec:'テキスト・参照画像²',color:'purple',available:c=>validRates(c?.kling40Text,['720p','1080p'],30)||validRates(c?.kling40Reference,['720p','1080p'],30),mode:c=>validRates(c?.kling40Text,['720p','1080p'],30)?'text_to_video':'reference_to_video'},
  {key:'seedance25',id:'bytedance/seedance-2.5-standard',name:'Seedance 2.5',maker:'ByteDance Seed',spec:'表現力重視',available:()=>true,mode:()=> 'text_to_video'},
@@ -37,6 +38,7 @@ function mount(win){const document=win.document;let config=null;let generator=nu
    if(fresh.length>1){const secondary=el('div','pina-discovery-secondary');for(const m of fresh.slice(1)){const tile=link(m,'','pina-discovery-tile '+m.color);tile.append(el('span','pina-discovery-smallbadge','注目'),el('strong','',m.name),el('small','',m.spec),el('span','pina-discovery-arrow','→'));secondary.append(tile);}feature.append(secondary);}}
   for(const model of live){const tile=link(model,'','pina-discovery-model');tile.append(el('strong','',model.name),el('small','',model.spec||''));if(model.fresh)tile.append(el('span','pina-discovery-dot','注目'));list.append(tile);}
   note.textContent=config?(fresh.length?'¹4K・1080pは対象サブスク限定。2.6シリーズは無料クレジット対象外。²Kling 4.0の対応モードは生成画面で確認。':'モデルごとの画質・利用条件は生成画面でご確認ください。'):'モデルの最新公開状況を確認中。その他の利用条件は生成画面をご確認ください。';
+  if(live.some(m=>m.key==='happywan'))note.textContent+=' HappyWanの無料クレジットは対象外です。';
  }
  function activeMode(){return win.flowvidGenerationMode||document.querySelector('.tabs button.on')?.dataset.mode||'text_to_video';}
  function setModel(key,starter=false){const model=modelByKey(key),mode=activeMode(),select=document.getElementById('model'),id=modelIdForMode(model,mode,config);if(!generator||!id||!select||!Array.from(select.options).some(o=>o.value===id&&!o.disabled))return false;

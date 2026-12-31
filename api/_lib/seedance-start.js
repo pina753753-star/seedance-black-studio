@@ -8,6 +8,7 @@ const { requireConfirmedAuth } = require('./confirmed-auth.js');
 const { checkGenerationControl, REFUND_UNCONFIRMED_MESSAGE } = require('./generation-control.js');
 const { calculateVideoCreditCost } = require('./video-pricing.js');
 const { SEEDANCE_26_MODEL, SEEDANCE_26_FLASH_MODEL, isSeedance26Model, canQuoteSeedance26, canStartSeedance26, prepareSeedance26Start, resolveSeedance26StartPrice } = require('./seedance26-start-policy');
+const {ishappywanModel,canStarthappywan,preparehappywanStart,resolvehappywanStartPrice,happywanPaidCredits}=require('./happywan-policy');
 const { submitSeedance26 } = require('./seedance26-submit-adapter');
 const { resolveWebhookSecret } = require('./seedance26-webhook-secret');
 const { DEFAULT_MODEL, validateVideoGenerationOptions } = require('./video-model-validation.js');
@@ -338,7 +339,7 @@ async function createTask(db, { userId, mode, model, prompt, resolution, duratio
     const { data, error } = await db.rpc(clientRequestId?'seedance26_reserve_request':'reserve_generation_task', {
       p_user_id:       userId,
       p_mode:          mode,
-      ...(clientRequestId?{p_request_id:clientRequestId,...(model===SEEDANCE_26_FLASH_MODEL?{p_model:model}:{})}:{p_model:String(model || DEFAULT_MODEL)}),
+      ...(clientRequestId?{p_request_id:clientRequestId,...((model===SEEDANCE_26_FLASH_MODEL||ishappywanModel(model))?{p_model:model}:{})}:{p_model:String(model || DEFAULT_MODEL)}),
       p_prompt:        prompt,
       p_resolution:    resolution,
       p_duration_secs: Number(duration),
@@ -430,6 +431,7 @@ return async function handler(req, res) {
         ? { creditsPerSecond: KLING40_REFERENCE_RATES, viewOnly: kling40ReferencePreview(process.env) } : null,
       seedance26: canQuoteSeedance26(process.env) ? {visible:true} : null,
       seedance26Flash: canQuoteSeedance26(process.env,SEEDANCE_26_FLASH_MODEL) ? {visible:true} : null,
+      happywan: canStarthappywan(process.env) ? {visible:true,viewOnly:false} : null,
       note: 'POST only. Authorization: Bearer <supabase-jwt> required.',
       requiredEnv: 'OPENROUTER_API_KEY and WAVESPEED_API_KEY for Seedance 2.5 standard/Turbo'
     });
@@ -465,13 +467,14 @@ return async function handler(req, res) {
     // bound to a verified server receipt. Normal uploads and safety rules remain unchanged.
     const characterReference = await characterPilot.verifyVideoAsset(db,user,body);
     if(!characterReference.ok)return res.status(characterReference.status).json({ok:false,error:characterReference.error,message:characterReference.message});
-    const isSeedance26 = isSeedance26Model(body.model);
+    const ishappywan=ishappywanModel(body.model);
+    const isSeedance26 = isSeedance26Model(body.model)||ishappywan;
     let seedance26 = null;
     if (isSeedance26) {
-      if (!canStartSeedance26(process.env, user.id, body.model)) {
-        return res.status(503).json({ok:false,error:'seedance26_unavailable',message:'Seedance 2.6は現在利用できません。'});
+      if (!(ishappywan?canStarthappywan(process.env):canStartSeedance26(process.env,user.id,body.model))) {
+        return res.status(503).json({ok:false,error:'seedance26_unavailable',message:ishappywan?'HappyWanは現在利用できません。':'Seedance 2.6は現在利用できません。'});
       }
-      seedance26 = prepareSeedance26Start(body,{userId:user.id,env:process.env});
+      seedance26 = (ishappywan?preparehappywanStart:prepareSeedance26Start)(body,{userId:user.id,env:process.env});
       if (!seedance26.ok) return res.status(400).json(seedance26);
       if(!body.client_request_id)return res.status(400).json({ok:false,error:'seedance26_request_id_required'});
     }
@@ -598,7 +601,7 @@ return async function handler(req, res) {
     const ownerFree=ownerAccess.enabled===true&&ownerAccess.freeCredits>0;
     if (isSeedance26) {
       generationAccess = await getSeedance25Entitlement(db, user.id, { paidOnly: !ownerFree });
-      if (generationAccess.ok && (!generationAccess.allowed || (!ownerFree&&generationAccess.freeCreditAccess === true))) return res.status(403).json({ok:false,error:'seedance26_credits_required',message:'Seedance 2.6は、有効なサブスクまたは確認済みの購入クレジットで利用できます。'});
+      if (generationAccess.ok && (!generationAccess.allowed || (!ownerFree&&generationAccess.freeCreditAccess === true))) return res.status(403).json({ok:false,error:'seedance26_credits_required',message:ishappywan?'HappyWanは、有効なサブスクまたは確認済みの購入クレジットで利用できます。':'Seedance 2.6は、有効なサブスクまたは確認済みの購入クレジットで利用できます。'});
       generationPlan = generationAccess.plan;
     }
     if (isKling45 || isKling40) {
@@ -756,7 +759,7 @@ return async function handler(req, res) {
 
     // Pass an exact server-built pricing object. Never spread the browser body
     // into the trusted referenceDanceBillableSeconds field.
-    const seedance26Quote = seedance26 ? await resolveSeedance26StartPrice(seedance26, body, process.env) : null;
+    const seedance26Quote = seedance26 ? (ishappywan?await resolvehappywanStartPrice(seedance26,body,{userId:user.id,env:process.env},{apiKey:process.env.WAVESPEED_API_KEY,fetchImpl:fetch}):await resolveSeedance26StartPrice(seedance26, body, process.env)) : null;
     if (seedance26Quote && !seedance26Quote.ok) {
       return res.status(seedance26Quote.status).json({ok:false,error:seedance26Quote.error,
         ...(seedance26Quote.credits ? {credits:seedance26Quote.credits} : {}),
@@ -765,7 +768,7 @@ return async function handler(req, res) {
     // Confirm that the signed recovery callback can be verified before reserving
     // or deducting any 2.6 credits, including the opt-in provider-secret source.
     if (seedance26 && !await resolveWebhookSecret(process.env)) {
-      return res.status(503).json({ok:false,error:'seedance26_unavailable',message:'Seedance 2.6は現在利用できません。'});
+      return res.status(503).json({ok:false,error:'seedance26_unavailable',message:ishappywan?'HappyWanは現在利用できません。':'Seedance 2.6は現在利用できません。'});
     }
     const creditCost = seedance26Quote ? seedance26Quote.credits : isKlingDance
       ? klingDance.klingDanceCredits(klingDanceSeconds)
@@ -906,7 +909,9 @@ return async function handler(req, res) {
       .select('free_credits,subscription_credits,purchased_credits')
       .eq('user_id', user.id)
       .maybeSingle();
-    const total = (isKling45Reference && !ownerFree ? 0 : Number(bal?.free_credits || 0)) + Number(bal?.subscription_credits || 0) + Number(bal?.purchased_credits || 0);
+    const happywanPaid=ishappywan&&!ownerFree?await happywanPaidCredits(db,user.id,generationAccess):null;
+    if(happywanPaid&&!happywanPaid.ok)return res.status(503).json(happywanPaid);
+    const total = ishappywan?(ownerFree?ownerAccess.eligibleCredits:happywanPaid.credits):(isKling45Reference && !ownerFree ? 0 : Number(bal?.free_credits || 0)) + Number(bal?.subscription_credits || 0) + Number(bal?.purchased_credits || 0);
     if (total < creditCost) {
       return res.status(402).json({
         ok: false,
@@ -1208,7 +1213,7 @@ return async function handler(req, res) {
     // after reservation/deduction, restore the exact credit pools and mark the
     // task failed in one idempotent DB transaction before returning.
     const preSendControl = await checkGenerationControl(db);
-    if(ownerFree && preSendControl.ok && !(await ownerModelCreditAccess(db,user,process.env)).enabled){
+    if(ownerFree && preSendControl.ok && (!(await ownerModelCreditAccess(db,user,process.env)).enabled||(ishappywan&&!canStarthappywan(process.env)))){
       Object.assign(preSendControl,{ok:false,status:503,body:{ok:false,error:'owner_model_credit_disabled',message:'運営者の付与クレジット利用は停止中です。'}});
     }
     if(characterReference.asset && preSendControl.ok && !await characterPilot.authorize(db,user)){

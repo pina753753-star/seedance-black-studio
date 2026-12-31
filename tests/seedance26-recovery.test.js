@@ -78,19 +78,21 @@ const vm = require('node:vm');
 const path = require('node:path');
 const policyModule = require('../api/_lib/seedance26-start-policy');
 const coreCode = fs.readFileSync(path.join(__dirname,'../api/_lib/seedance-start.js'),'utf8');
-function mockCore({changed=false, gate=true, stopped=false, confirmed=180, providerOk=false, input=text, active=true, debitResult=null, rpcOverride=null, recoveryReady=true, secretReady=true, providerFixture=null,ownerCreditFixture=false}={}) {
+function mockCore({changed=false, gate=true, stopped=false, confirmed=180, providerOk=false, input=text, active=true, debitResult=null, rpcOverride=null, recoveryReady=true, secretReady=true, providerFixture=null,ownerCreditFixture=false,happywan=false,happywanFlags=true,paidSub=1000}={}) {
  const observed=[];
  const env={VERCEL_ENV:'preview',SEEDANCE26_PREVIEW_QUOTE:'true',SEEDANCE26_PREVIEW_GENERATION:gate?'true':'false',SEEDANCE26_PREVIEW_QUOTE_USER_ID:'owner',WAVESPEED_API_KEY:'mock',SEEDANCE26_QUOTE_FX_SEN:'18000',SEEDANCE26_QUOTE_NET_CREDIT_MILLI_YEN:'2500',SEEDANCE26_QUOTE_RESERVE_BPS:'12000',SEEDANCE26_QUOTE_MAX_CREDITS:'500'};
  if(ownerCreditFixture){env.VERCEL_ENV='production';env.VERCEL_GIT_COMMIT_REF='main';env.SEEDANCE26_GENERATION_ENABLED='true';}
  env.SUPABASE_URL='https://test.supabase.co';
  env.SEEDANCE26_RECOVERY_ENABLED=recoveryReady?'true':'false';env.SEEDANCE26_WEBHOOK_SECRET='whsec_fixture_only';env.VERCEL_URL='fixture.vercel.app';
- const fingerprint=policyModule.prepareSeedance26Start(input,{userId:'owner',env}).fingerprint;
+ const happywanPolicy=require('../api/_lib/happywan-policy');
+ if(happywan)Object.assign(env,{VERCEL_ENV:'production',VERCEL_GIT_REPO_ID:'1242448862',VERCEL_GIT_COMMIT_REF:'main',HAPPYWAN_GENERATION_ENABLED:happywanFlags?'true':'false',HAPPYWAN_CONTRACT_VERIFIED:'true',HAPPYWAN_COMMERCIAL_VERIFIED:'true',HAPPYWAN_DB_READY:'true',SEEDANCE26_WEBHOOK_SECRET:'whsec_'+Buffer.alloc(32,1).toString('base64')});
+ const fingerprint=(happywan?happywanPolicy.preparehappywanStart:policyModule.prepareSeedance26Start)(input,{userId:'owner',env}).fingerprint;
  const body={...input,prompt:changed?'別の文章':input.prompt,estimated_credits:confirmed,seedance26_quote_fingerprint:fingerprint,client_request_id:'00000000-0000-4000-8000-000000000123'};
  const m={exports:{}};
  const db={
   from(table){
    const q={eq:()=>q,in:()=>q,is:()=>q,select:()=>q,
-     update(v){observed.push(['update',v]);return q;},maybeSingle:async()=>({data:{purchased_credits:1000}}),
+     update(v){observed.push(['update',v]);return q;},maybeSingle:async()=>({data:happywan?{subscription_credits:paidSub,purchased_credits:0,subscription_expires_at:new Date(Date.now()+86400000).toISOString()}:{purchased_credits:1000}}),
      then(resolve){resolve({data:[{id:'task'}]});}};
    return q;
   },
@@ -100,8 +102,8 @@ function mockCore({changed=false, gate=true, stopped=false, confirmed=180, provi
    switch(name){
     case 'seedance26_reserve_request':return {data:{task_id:'task'}};
     case 'deduct_generation_credits_atomic':throw new Error('Legacy debit is unsafe for Seedance 2.6');
-    case 'deduct_seedance26_paid_generation_credits_atomic':return debitResult||{data:{ok:true,deducted:180,from_purchased:180}};
-    case 'deduct_owner_model_credits_atomic':return {data:{ok:true,deducted:180,from_free:180}};
+    case 'deduct_seedance26_paid_generation_credits_atomic':return debitResult||{data:{ok:true,deducted:happywan?55:180,from_purchased:happywan?0:180,from_subscription:happywan?55:0}};
+    case 'deduct_owner_model_credits_atomic':return {data:{ok:true,deducted:happywan?55:180,from_free:happywan?55:180}};
     case 'refund_generation_task_atomic':return {data:{ok:true,code:'refunded'}};
     case 'seedance26_claim_submit':return {data:{ok:true,code:'claimed'}};
     case 'seedance26_claim_owner_submit':return {data:{ok:true,code:'claimed'}};
@@ -114,6 +116,7 @@ function mockCore({changed=false, gate=true, stopped=false, confirmed=180, provi
  let controlChecks=0;
  const auth=async()=>({ok:true,user:{id:'owner'},supabase:db});
  const deps={
+  './happywan-policy':require('../api/_lib/happywan-policy'),
   './seedream-character-pilot':{verifyVideoAsset:async()=>({ok:true,asset:null})},
   './owner-model-credit-access':{ownerModelCreditAccess:async()=>({enabled:ownerCreditFixture,freeCredits:ownerCreditFixture?3628:0,eligibleCredits:ownerCreditFixture?3628:0})},
   './seedance26-submit-adapter':require('../api/_lib/seedance26-submit-adapter'),
@@ -128,13 +131,17 @@ function mockCore({changed=false, gate=true, stopped=false, confirmed=180, provi
    return ++controlChecks===3 && stopped ? {ok:false,status:503,body:{ok:false,error:'stopped'}} : {ok:true};
   }},
   './reference-dance.js':{klingDance:{KLING_DANCE_METHOD:'motion',parseKlingDanceMethod:()=>''}},
-  './video-plan-entitlements.js':{getSeedance25Entitlement:async()=>({ok:true,allowed:true,plan:'premium',hasActiveSubscription:active})},
+  './video-plan-entitlements.js':{getSeedance25Entitlement:async()=>({ok:true,allowed:true,plan:'premium',accountStatus:'active',hasActiveSubscription:active})},
   './reference-audio.js':{normalizeReferenceAudioPaths:()=>({ok:true,paths:[]}),createReferenceAudioSignedUrls:async()=>({ok:true,urls:[]})},
   './openai-moderation.js':{moderateContent:async(p,images)=>{observed.push(['moderation',p,images]);return{};}},
   './moderation-decision.js':{resolveModerationDecision:async()=>({ok:true,allow:true})},
   './video-provider-prompt.js':{buildProviderPrompt:()=> 'rewrite should not reach provider'}
  };
  vm.runInNewContext(coreCode,{module:m,require:id=>deps[id]||{},process:{env},console:{log(){},warn(){},error(){}},fetch:async(u,o)=>{
+   if(u==='https://api.wavespeed.ai/api/v3/model/price'){
+    observed.push(['quote',JSON.parse(o.body)]);
+    return {ok:true,json:async()=>({code:200,data:{model_id:JSON.parse(o.body).model_id,currency:'USD',price:0.5,discounted_price:0.475}})};
+   }
    observed.push(['send',u,JSON.parse(o.body)]);
    if(providerFixture)return providerFixture(u,o);
    const endpoint=new URL(u).pathname.replace('/api/v3/','');
@@ -232,7 +239,7 @@ test('actual UI snapshot distinguishes text, inherited aspect keyframe, and orde
  const portion=html.slice(html.indexOf('function seedance26Snapshot()'),html.indexOf('function seedance26CurrentPrice()'));
  const resolved={model:{value:SEEDANCE_26_MODEL},duration:{value:'5'},resolution:{value:'4k'},prompt:{value:prompt},seedance26Audio:{checked:false},aspect:{value:'9:16'}};
  const refs=[owned('b.png'),owned('a.png')];
- const ctx={seedance26Selected:()=>true,sbLocked:false,SEEDANCE26_MODEL:SEEDANCE_26_MODEL,SEEDANCE26_FLASH_MODEL:'bytedance/seedance-2.6-flash',$:k=>resolved[k],mode:'text_to_video',
+ const ctx={seedance26Selected:()=>true,sbLocked:false,HAPPYWAN_MODEL:'alibaba/happywan',SEEDANCE26_MODEL:SEEDANCE_26_MODEL,SEEDANCE26_FLASH_MODEL:'bytedance/seedance-2.6-flash',$:k=>resolved[k],mode:'text_to_video',
    imgAsset:{status:'completed',url:refs[0]},seedance26LastAsset:{status:'completed',url:refs[1]},urls:refs,currentModeAssetList:()=>[]};
  vm.createContext(ctx);
  vm.runInContext(portion,ctx);
@@ -331,4 +338,43 @@ test('owner 2.6 receives dedicated grant debit and once-only owner claim, preser
  assert.ok(names.indexOf('deduct_owner_model_credits_atomic')<names.indexOf('seedance26_claim_owner_submit'));
  assert.ok(names.indexOf('seedance26_claim_owner_submit')<names.indexOf('send'));
  assert.equal(names.filter(x=>x==='seedance26_refund_unlinked').length,1);
+});
+
+const happywanModel='alibaba/happywan',happywanInput={...text, model:happywanModel, resolution:'720p',duration:5};
+test('HappyWan actual start: gate disabled, stale quote and insufficient paid credits never submit',async()=>{
+ for(const overrides of [{happywanFlags:false},{changed:true},{paidSub:0}]){
+  const h=mockCore({happywan:true,confirmed:55,input:happywanInput,...overrides});await h.run();
+  assert.ok([402,409,503].includes(h.result.status),JSON.stringify(h.result));assert.ok(!h.observed.some(x=>x[0]==='send'||x[0]==='seedance26_reserve_request'));
+ }
+});
+test('HappyWan actual start: reserve exact model, pay only purchased/subscription, claim and submit once',async()=>{
+ const h=mockCore({happywan:true,confirmed:55,input:happywanInput,providerOk:true});await h.run();
+ assert.equal(h.result.status,202,JSON.stringify(h.result));
+ const reserve=h.observed.find(x=>x[0]==='seedance26_reserve_request');assert.equal(reserve[1].p_model,happywanModel);assert.equal(reserve[1].p_resolution,'720p');
+ const {model,mode,...payload}=happywanInput;
+ const send=h.observed.find(x=>x[0]==='send');assert.equal(new URL(send[1]).pathname,'/api/v3/alibaba/happywan/text-to-video');assert.deepEqual(send[2],payload);
+ assert.equal(h.observed.find(x=>x[0]==='deduct_seedance26_paid_generation_credits_atomic')[1].p_credit_cost,55);
+ assert.ok(h.observed.findIndex(x=>x[0]==='seedance26_claim_submit')<h.observed.findIndex(x=>x[0]==='send'));
+});
+test('HappyWan actual reference route moderates all owned images in order and refunds definite rejection once',async()=>{
+ const prefix=require('../api/_lib/happywan-policy').happywanOwnerPrefix('owner');
+ const a='https://test.supabase.co/storage/v1/object/public/reference-images/'+prefix+'a.png',b=a.replace('a.png','b.png');
+ const input={...happywanInput,mode:'reference_to_video',reference_urls:[b,a]};
+ const h=mockCore({happywan:true,confirmed:55,input});await h.run();
+ assert.equal(h.result.status,502,JSON.stringify(h.result));assert.equal(h.result.body.refunded,true);
+ assert.deepEqual(Array.from(h.observed.find(x=>x[0]==='moderation')[2]),[b,a]);
+ assert.deepEqual(h.observed.find(x=>x[0]==='send')[2].reference_images,[b,a]);
+ assert.equal(h.observed.filter(x=>x[0]==='send').length,1);
+ assert.equal(h.observed.filter(x=>x[0]==='seedance26_refund_unlinked').length,1);
+});
+test('HappyWan owner allowance requires live model gates, quote, moderation and owner-specific debit/claim',async()=>{
+ const denied=mockCore({happywan:true,happywanFlags:false,ownerCreditFixture:true,input:happywanInput,confirmed:55});
+ await denied.run();assert.equal(denied.result.status,503);assert.ok(!denied.observed.some(x=>x[0]==='send'||x[0]==='deduct_owner_model_credits_atomic'));
+ const h=mockCore({happywan:true,ownerCreditFixture:true,input:happywanInput,confirmed:55,paidSub:0,providerOk:true});
+ await h.run();assert.equal(h.result.status,202,JSON.stringify(h.result));
+ assert.equal(h.observed.find(x=>x[0]==='deduct_owner_model_credits_atomic')[1].p_credit_cost,55);
+ assert.ok(h.observed.findIndex(x=>x[0]==='moderation')<h.observed.findIndex(x=>x[0]==='deduct_owner_model_credits_atomic'));
+ assert.ok(h.observed.findIndex(x=>x[0]==='seedance26_claim_owner_submit')<h.observed.findIndex(x=>x[0]==='send'));
+ const high=mockCore({happywan:true,ownerCreditFixture:true,input:{...happywanInput,resolution:'1080p'},confirmed:100,active:false});
+ await high.run();assert.equal(high.result.status,403);assert.ok(!high.observed.some(x=>x[0]==='send'||x[0]==='deduct_owner_model_credits_atomic'));
 });
