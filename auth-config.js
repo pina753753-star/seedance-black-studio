@@ -10,6 +10,8 @@ window.FLOWVID_AUTH = {
   // 有効化する場合は、SupabaseダッシュボードのAuthentication > Attack
   // Protection > CAPTCHA protectionでTurnstileを選択しsecret keyを設定した上で、
   // Cloudflareダッシュボードで発行したsite keyをここへ設定する。
+  googleLoginEnabled: false,
+  googleLoginOrigin: "",
   turnstileSiteKey: ""
 };
 
