@@ -8,6 +8,7 @@ const { createRequire } = require('node:module');
 const { hasSeedance25PlanAccess } = require('../api/_lib/video-plan-entitlements.js');
 const { calculateVideoCreditCost } = require('../api/_lib/video-pricing.js');
 const realAudio = require('../api/_lib/reference-audio.js');
+const realCharacter = require('../api/_lib/seedream-character-pilot.js');
 
 const USER = '5a951e62-7bc3-46c0-a89b-33fa5eea7bb3';
 
@@ -27,7 +28,8 @@ async function runStart(bodyOverrides = {}, { balance = 5000, hooks = {} } = {})
     const result = () => {
       if (isUpdate) return { data: [{ id: 'task-1' }], error: null };
       if (table === 'credit_balances') return { data: { free_credits: balance, ...(hooks.paidBalance ? {subscription_credits:hooks.paidBalance}: {}) }, error: null };
-      if (table === 'profiles') return { data: { id: USER, email: 'user@example.test', role: 'user' }, error: null };
+      if (table === 'profiles') return { data: { id: USER, email: 'user@example.test', role: hooks.characterPilot ? 'admin' : 'user' }, error: null };
+      if (table === realCharacter.TABLE && hooks.characterPilot) return {data:hooks.characterPilot.row,error:null};
       throw new Error(`Unexpected read: ${table}`);
     };
     return chain;
@@ -50,7 +52,8 @@ async function runStart(bodyOverrides = {}, { balance = 5000, hooks = {} } = {})
   const stubs = {
     '@supabase/supabase-js': { createClient() { throw new Error('Unexpected live client'); } },
     './confirmed-auth.js': { requireConfirmedAuth: async () => ({ ok: true, user: { id: USER, email: 'user@example.test' }, supabase: db }) },
-    './openai-moderation.js': { moderateContent: async (prompt, images) => { events.push('moderation'); calls.moderation.push({ prompt, images }); return { ok: true, categories: [] }; } },
+    './seedream-character-pilot': { ...realCharacter, verifyVideoAsset:(db,user,body)=>realCharacter.verifyVideoAsset(db,user,body,hooks.characterPilot?.env||{}) },
+    './openai-moderation.js': { moderateGeneratedCharacterImage:async(image)=>{events.push('character-image-moderation');calls.characterImage=image;return hooks.characterPilot?.imageSafety||{ok:true,flagged:false,checkedImageCount:1}}, moderateContent: async (prompt, images) => { events.push('moderation'); calls.moderation.push({ prompt, images }); return { ok: true, categories: [] }; } },
     './moderation-decision.js': { resolveModerationDecision: async () => hooks.moderationDecision || ({ ok: true, allow: true }) },
     './generation-control.js': { checkGenerationControl: async () => ({ ok: true }) },
     './credit-access': { readSubscriptionAccess: async () => ({ ...access }) },
@@ -887,4 +890,25 @@ test('Kling 4.5 new reference option and quotes remain independent of text/image
   context.mode='text_to_video';sync();assert.deepEqual(options,[]);
   context.mode='image_to_video';sync();assert.deepEqual(options,[]);
   context.mode='reference_to_video';context.sbLocked=true;sync();assert.deepEqual(options,[]);
+});
+
+
+test('owner pilot exact provider original is moderated and uses existing video reserve/debit/submit', async()=>{
+ const image=realCharacter.dataUrlImage('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVQImWNgAAIAAAUAAarVyFEAAAAASUVORK5CYII=');
+ const id='e7a3e7a9-13a4-4b5c-8910-1139c6431cd7';
+ const env={SEEDREAM_CHARACTER_PILOT_ENABLED:'true',VERCEL_ENV:'production',VERCEL_GIT_COMMIT_REF:'main',SEEDREAM_CHARACTER_PILOT_OWNER_ID:USER};
+ const row={id,user_id:USER,status:'ready',sha256:image.sha,media_type:image.mime,expires_at:new Date(Date.now()+realCharacter.TTL_MS-1000).toISOString()};
+ const data={model:'bytedance/seedance-2.0',mode:'reference_to_video',resolution:'720p',duration:15,estimated_credits:285,character_pilot_asset:{id,image:image.dataUrl}};
+ const r=await runStart(data,{hooks:{characterPilot:{env,row}}});
+ assert.equal(r.res.code,202,JSON.stringify(r.res.body));
+ assert.equal(deductions(r).length,1);
+ assert.equal(deductions(r)[0].args.p_credit_cost,285);
+ assert.equal(r.providerCalls[0].url,'https://openrouter.ai/api/v1/videos');
+ assert.deepEqual(r.providerCalls[0].payload.input_references,[{type:'image_url',image_url:{url:image.dataUrl}}]);
+ assert.ok(r.events.indexOf('character-image-moderation')<r.events.indexOf('deduct_generation_credits_atomic'));
+ assert.equal(r.calls.characterImage.sha,image.sha);
+ const stopped=await runStart(data,{hooks:{characterPilot:{env,row,imageSafety:{ok:false,flagged:false,checkedImageCount:0}}}});
+ assert.equal(stopped.res.code,422);assert.equal(stopped.rpcCalls.length,0);assert.equal(stopped.providerCalls.length,0);
+ const wrong=await runStart(data,{hooks:{characterPilot:{env,row:{...row,sha256:'bad'}}}});
+ assert.equal(wrong.res.code,400);assert.equal(wrong.rpcCalls.length,0);assert.equal(wrong.providerCalls.length,0);
 });
