@@ -153,13 +153,13 @@ jobs:
               image_content_rejected:/(?:content policy|safety policy|not allowed|policy violation|inappropriate content)/i,
               upstream_internal:/(?:server error|internal error|something went wrong|try again later)/i
             };
-            const counts=Object.fromEntries([...statuses.map(s=>'HTTP_'+s),...known,...Object.keys(phrases),'unclassified_text'].map(k=>[k,0]));
+            const counts=Object.fromEntries([...statuses.map(s=>'HTTP_'+s),...known,...Object.keys(phrases).map(key=>'reason_'+key),'unclassified_text'].map(k=>[k,0]));
             for(const row of records){
               const value=JSON.stringify(row.data);
               for(const status of statuses)if(new RegExp('httpStatus[^0-9]{0,12}'+status+'(?![0-9])').test(value))counts['HTTP_'+status]++;
               for(const code of known)if(value.includes(code))counts[code]++;
               let matched=false;
-              for(const [label,pattern] of Object.entries(phrases))if(pattern.test(value)){counts[label]++;matched=true;}
+              for(const [label,pattern] of Object.entries(phrases))if(pattern.test(value)){counts['reason_'+label]++;matched=true;}
               if(!matched)counts.unclassified_text++;
             }
             const result=['Upstream moderation HTTP diagnostics (counts only).','Returned records: '+records.length,...Object.entries(counts).map(([key,n])=>key+': '+n)];
