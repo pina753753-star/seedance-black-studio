@@ -38,14 +38,14 @@ test('180 quote, paid 100, then 200; re-quote only, explicit start, 402 unknown 
  await h.click();assert.equal(h.calls.length,2);assert.ok(h.calls.every(x=>x.url.includes('quote')));assert.equal(h.els.create.textContent,'作成する ✦ 180');
  await h.click();assert.equal(h.calls.length,4);assert.match(h.calls[3].url,/request-state/);assert.equal(h.calls[3].body.action,'close_if_unmapped');assert.equal(h.calls[2].body.seedance26_quote_fingerprint,'b'.repeat(64));assert.equal(h.calls[2].body.estimated_credits,180);
  assert.match(h.els.seedance26QuoteNotice.textContent,/利用できる有料クレジットを再確認/);assert.equal(h.els.create.disabled,false);
- assert.equal(h.els.create.textContent,'消費クレジットを確認');
+ assert.equal(h.els.create.textContent,'再試行');
 });
 
 test('Flash 480p UI obtains exact quote for Flash, then changing model cannot reuse it',async()=>{const h=harness('480p',[{credits:45,eligiblePaidCredits:100,fingerprint:'a'.repeat(64)}],'bytedance/seedance-2.6-flash');await h.click();assert.equal(h.calls[0].body.model,'bytedance/seedance-2.6-flash');assert.equal(h.calls[0].body.resolution,'480p');assert.match(h.els.create.textContent,/45/);h.els.model.value='bytedance/seedance-2.6';h.refresh();assert.ok(!h.els.create.textContent.includes('45'));});
 
 test('owner quote uses eligible grant pool, confirms exact cost and preserves separate manual start',async()=>{
  const h=harness('720p',[{credits:180,ownerModelCredits:true,eligibleCredits:100,fingerprint:'a'.repeat(64)},{credits:180,ownerModelCredits:true,eligibleCredits:3628,fingerprint:'b'.repeat(64)},{status:402,error:'insufficient',balance:0,required:180}]);
- await h.click();assert.match(h.els.seedance26QuoteNotice.textContent,/運営者の利用可能残高/);assert.equal(h.els.create.textContent,'利用残高を再確認');assert.equal(h.calls.length,1);
+ await h.click();assert.match(h.els.seedance26QuoteNotice.textContent,/利用可能残高/);assert.equal(h.els.create.textContent,'利用残高を再確認');assert.equal(h.calls.length,1);
  await h.click();assert.equal(h.els.create.textContent,'作成する ✦ 180');assert.equal(h.calls.length,2);
  await h.click();assert.equal(h.calls[2].body.estimated_credits,180);assert.equal(h.calls[2].body.seedance26_quote_fingerprint,'b'.repeat(64));assert.match(h.els.seedance26QuoteNotice.textContent,/利用できるクレジットを再確認/);
  assert.equal(h.calls.length,4);

@@ -441,6 +441,47 @@ function seedance26CurrentPrice(){
   const snap=seedance26Snapshot();
   return snap&&seedance26Price?.key===JSON.stringify(snap)?seedance26Price:null;
 }
+// Read-only price check: run after the form settles, not as a separate generation step.
+let seedance26QuoteTimer=null,seedance26AttemptedKey=null,seedance26ScheduledKey=null;
+function scheduleSeedance26Quote(){
+  const snap=seedance26Snapshot(),key=snap?JSON.stringify(snap):null;
+  if(seedance26ScheduledKey!==key){clearTimeout(seedance26QuoteTimer);seedance26QuoteTimer=null;seedance26ScheduledKey=null;}
+  if(!key){seedance26AttemptedKey=null;return;}
+  if(seedance26CurrentPrice()||seedance26QuoteLoading||seedance26AttemptedKey===key||seedance26ScheduledKey===key||generationRequestInFlight)return;
+  seedance26ScheduledKey=key;
+  seedance26QuoteTimer=setTimeout(()=>{
+    seedance26ScheduledKey=null;seedance26QuoteTimer=null;
+    if(key===JSON.stringify(seedance26Snapshot())&&!generationRequestInFlight)void requestSeedance26Quote(snap);
+    else updateCreditUi();
+  },500);
+}
+async function requestSeedance26Quote(snap,existingToken){
+  const key=JSON.stringify(snap);
+  if(seedance26QuoteLoading||key!==JSON.stringify(seedance26Snapshot()))return;
+  clearTimeout(seedance26QuoteTimer);seedance26QuoteTimer=null;seedance26ScheduledKey=null;
+  seedance26AttemptedKey=key;seedance26QuoteLoading=true;updateCreditUi();
+  const ac=new AbortController();let timer;
+  try{
+    const result=await Promise.race([(async()=>{
+      const token=existingToken||await getToken();
+      if(!token||ac.signal.aborted)return {response:null,quote:{}};
+      const response=await fetch('/api/seedance26-preview-quote',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify(snap),signal:ac.signal});
+      return {response,quote:await response.json()};
+    })(),new Promise((_,reject)=>{timer=setTimeout(()=>{ac.abort();reject(new Error('quote_timeout'));},12000);})]);
+    if(key!==JSON.stringify(seedance26Snapshot()))return;
+    const {response,quote}=result;
+    if(!response?.ok||!Number.isSafeInteger(quote.credits)||quote.credits<=0||typeof quote.fingerprint!=='string'){
+      setSeedance26QuoteNotice(key,response?seedance26QuoteErrorMessage(quote.error):'ログイン状態を確認してください。');return;
+    }
+    const ownerQuote=quote.ownerModelCredits===true;
+    const eligible=ownerQuote?quote.eligibleCredits:quote.eligiblePaidCredits;
+    seedance26Price={key,credits:quote.credits,fingerprint:quote.fingerprint,viewOnly:quote.viewOnly===true,eligiblePaidCredits:Number.isSafeInteger(eligible)&&eligible>=0?eligible:undefined,ownerModelCredits:ownerQuote};
+    if(Number.isSafeInteger(eligible)&&eligible>=0&&eligible<quote.credits){
+      setSeedance26QuoteNotice(key,'必要 '+quote.credits+' cr／2.6に使える '+eligible+' cr／あと '+(quote.credits-eligible)+' cr。'+(ownerQuote?'利用可能残高が不足しています。':'無料分は使えません。'));
+    }else setSeedance26QuoteNotice(key,'消費クレジット：'+quote.credits);
+  }catch(_){setSeedance26QuoteNotice(key,'クレジットを確認できませんでした。再確認してください。');}
+  finally{clearTimeout(timer);seedance26QuoteLoading=false;updateCreditUi();}
+}
 function syncSeedance26Option(){
   const select=$('model');
   for(const [model,label,available] of [[SEEDANCE26_MODEL,'Seedance 2.6',seedance26Available],[SEEDANCE26_FLASH_MODEL,'Seedance 2.6 Flash',seedance26FlashAvailable]]){
@@ -466,7 +507,7 @@ function syncSeedance26Controls(){
     seedance26NoticeKey=null;$('seedance26QuoteNotice').textContent='';
   }
   const on=seedance26Selected();$('seedance26Controls').hidden=!on;
-  if(on&&$('seedance26Policy'))$('seedance26Policy').textContent=(typeof ownerModelCredits!=='undefined'&&ownerModelCredits===true)?'運営者限定：付与クレジットでも利用できます。通常どおりクレジットを消費します。':$('model').value===SEEDANCE26_FLASH_MODEL?'無料クレジットは利用できません。480p・720pは対象の購入・サブスククレジットで利用できます。1080pは有効なサブスク限定です。':'無料クレジットは利用できません。720pは対象の購入・サブスククレジットで利用できます。1080p・4Kは有効なサブスク限定です。';
+  if(on&&$('seedance26Policy'))$('seedance26Policy').textContent=(typeof ownerModelCredits!=='undefined'&&ownerModelCredits===true)?'':$('model').value===SEEDANCE26_FLASH_MODEL?'無料クレジットは利用できません。480p・720pは対象の購入・サブスククレジットで利用できます。1080pは有効なサブスク限定です。':'無料クレジットは利用できません。720pは対象の購入・サブスククレジットで利用できます。1080p・4Kは有効なサブスク限定です。';
   $('seedance26LastWrap').hidden=!on||mode!=='image_to_video';
   $('seedance26LastRemove').hidden=!on||mode!=='image_to_video'||!seedance26LastAsset;
   $('seedance26Hint').textContent=mode==='image_to_video'?'動画の縦横比は、最初の画像に合わせます。':mode==='reference_to_video'?'画像は最大9枚。プロンプトの @Image 1、@Image 2 は添付順です。':'テキストのみで生成します。';
@@ -600,6 +641,7 @@ function creditEstimate(){const duration=Number($('duration')?.value||5);const r
   if(referenceDanceAsset?.status==='ready'&&canUseReferenceDance()){const billableReferenceSeconds=Number(referenceDanceAsset.billableSeconds||0);return Math.ceil((((($('resolution').value==='480p'?22:44)*billableReferenceSeconds)*11/12))/5)*5}
   const seedance25Pricing=SEEDANCE_25_PRICING[model];if(seedance25Pricing){const creditsPerSecond=seedance25Pricing.creditsPerSecond[resolution]||seedance25Pricing.creditsPerSecond['720p'];return roundUpToFive(duration*creditsPerSecond,seedance25Pricing.maxCredits);}const right480=seedance20Right480Credits(model,resolution,mode,duration,$('aspect')?.value||'9:16',sbLocked);if(right480!==null)return right480;const multiplier=pricingMultiplier(model);const maxCredits=pricingMaxCredits(model);if(mode==='storyboard')return Math.max(minimum,roundUpToFive(Math.max(50,duration*12),maxCredits));let credits=80;credits+=Math.max(0,duration-5)*15;if(resolution==='1080p')credits+=100;if(resolution==='480p')credits-=20;if(mode==='text_to_video')credits-=10;credits+=15;const modeMultiplier=mode==='reference_to_video'?PRICING_SAFETY_MULTIPLIER:1;return Math.max(minimum,roundUpToFive(credits*multiplier*modeMultiplier,maxCredits));}
 function updateCreditUi(){
+  if(!seedance26Selected())scheduleSeedance26Quote();
   const c=creditEstimate();
   const btn=$('create');
   if(btn){
@@ -634,8 +676,11 @@ function updateCreditUi(){
     if(seedance26Selected()){
       const quote=seedance26CurrentPrice();
       const short=Number.isSafeInteger(quote?.eligiblePaidCredits)&&quote.eligiblePaidCredits<quote.credits;
-      btn.disabled=seedance26QuoteLoading||!seedance26Snapshot()||generationRequestInFlight||quote?.viewOnly===true;
-      btn.textContent=seedance26QuoteLoading?'見積もり中…':quote?.viewOnly?'画面確認用 ✦ '+quote.credits:short?(quote?.ownerModelCredits?'利用残高を再確認':'有料残高を再確認'):quote?'作成する ✦ '+quote.credits:'消費クレジットを確認';
+      scheduleSeedance26Quote();
+      const snap=seedance26Snapshot(),key=snap?JSON.stringify(snap):null;
+      const pending=seedance26QuoteLoading||!!(key&&!quote&&seedance26AttemptedKey!==key);
+      btn.disabled=pending||!snap||generationRequestInFlight||quote?.viewOnly===true;
+      btn.textContent=quote?.viewOnly?'画面確認用 ✦ '+quote.credits:short?(quote?.ownerModelCredits?'利用残高を再確認':'有料残高を再確認'):quote?'作成する ✦ '+quote.credits:pending||!snap?'作成する':'再試行';
       syncSeedance26Controls();
     }else if(isKling40&&kling40ReferenceViewOnly){btn.disabled=true;btn.textContent='画面確認用 ✦ '+c;}
     else if(isKling40Text&&(kling40TextViewOnly||c===null)){btn.disabled=true;btn.textContent=kling40TextViewOnly?'画面確認用 ✦ '+c:'設定をご確認ください';}
@@ -695,7 +740,7 @@ function syncSelectModelCapabilities(modelId,durationId,resolutionId,aspectId){
 }
 function isComboBlocked(){const m=$('model')?.value||'';const r=$('resolution')?.value||'';return r==='1080p'&&(m==='bytedance/seedance-2.0-fast'||(m==='bytedance/seedance-2.0-lite'&&mode==='reference_to_video'))}
 function syncComboWarning(){syncSeedance26Option();syncKling45ModelOption();syncKling40ReferenceOption();syncKling40TextOption();const mo=$('model')?.value||'';syncSelectModelCapabilities(mo,'duration','resolution','aspect');
-  const isKling45=mo===KLING45_MODEL;const isKling45Ref=isKling45&&mode==='reference_to_video';const preview=isKling45&&(isKling45Ref?kling45ReferenceViewOnly:kling45ViewOnly);const referencePreview=(isKling40ReferenceModel(mo)&&kling40ReferenceViewOnly)||(mo===KLING40_TEXT_MODEL&&kling40TextViewOnly);const note=$('kling45Notice');if(note){note.hidden=!isKling45;note.textContent=(preview?'画面確認用のプレビューです。生成は開始できません。 ':'')+'480pは低解像度での生成です。作成済みの動画をこの画面から1080pに変換することはできません。1080pでの生成は有効なサブスク限定です。音声付きで生成します。'+(isKling45Ref?'参考画像はJPG・PNGを1〜9枚。@Image1、@Image2の順に指定できます。冒頭に参考画像のコラージュが映る場合があります（設定した秒数に含まれます）。動画・音源参照は非対応。'+((typeof ownerModelCredits!=='undefined'&&ownerModelCredits===true)?'運営者限定：付与クレジットでも利用できます。':'無料クレジットは利用できません。')+'以前の画像が使えない場合はKling 4.5を選択後、添付し直してください。':'開始画像はJPG・PNGに対応し、縦横比は画像に従います。');}
+  const isKling45=mo===KLING45_MODEL;const isKling45Ref=isKling45&&mode==='reference_to_video';const preview=isKling45&&(isKling45Ref?kling45ReferenceViewOnly:kling45ViewOnly);const referencePreview=(isKling40ReferenceModel(mo)&&kling40ReferenceViewOnly)||(mo===KLING40_TEXT_MODEL&&kling40TextViewOnly);const note=$('kling45Notice');if(note){note.hidden=!isKling45;note.textContent=(preview?'画面確認用のプレビューです。生成は開始できません。 ':'')+'480pは低解像度での生成です。作成済みの動画をこの画面から1080pに変換することはできません。1080pでの生成は有効なサブスク限定です。音声付きで生成します。'+(isKling45Ref?'参考画像はJPG・PNGを1〜9枚。@Image1、@Image2の順に指定できます。冒頭に参考画像のコラージュが映る場合があります（設定した秒数に含まれます）。動画・音源参照は非対応。'+((typeof ownerModelCredits!=='undefined'&&ownerModelCredits===true)?'':'無料クレジットは利用できません。')+'以前の画像が使えない場合はKling 4.5を選択後、添付し直してください。':'開始画像はJPG・PNGに対応し、縦横比は画像に従います。');}
   const resolutionLabel=$('resolutionLabel');if(resolutionLabel)resolutionLabel.textContent=isKling45?'解像度（非サブスクは480p）':'解像度（モデル・プランによる）';
   const opt720=Array.from($('resolution').options).find(o=>o.value==='720p');if(opt720){opt720.hidden=isKling45;opt720.disabled=isKling45;}
   if(isKling45&&(!['480p','1080p'].includes($('resolution').value)||(!preview&&!resolution1080Access&&$('resolution').value==='1080p')))$('resolution').value='480p';
@@ -1349,24 +1394,8 @@ async function start(){
   const priorQuote26=snap26?seedance26CurrentPrice():null;
   if(Number.isSafeInteger(priorQuote26?.eligiblePaidCredits)&&priorQuote26.eligiblePaidCredits<priorQuote26.credits)seedance26Price=null;
   if(snap26&&!seedance26CurrentPrice()){
-    if(seedance26QuoteLoading){updateCreditUi();return;}
-    seedance26QuoteLoading=true;updateCreditUi();
-    try{
-      const response=await fetch('/api/seedance26-preview-quote',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify(snap26)});
-      const quote=await response.json();
-      if(key26!==JSON.stringify(seedance26Snapshot()))return;
-      if(!response.ok||!Number.isSafeInteger(quote.credits)||quote.credits<=0||typeof quote.fingerprint!=='string'){
-        setSeedance26QuoteNotice(key26,seedance26QuoteErrorMessage(quote.error));return;
-      }
-      const ownerQuote=quote.ownerModelCredits===true;
-      const eligible=ownerQuote?quote.eligibleCredits:quote.eligiblePaidCredits;
-      seedance26Price={key:key26,credits:quote.credits,fingerprint:quote.fingerprint,viewOnly:quote.viewOnly===true,eligiblePaidCredits:Number.isSafeInteger(eligible)&&eligible>=0?eligible:undefined,ownerModelCredits:ownerQuote};
-      if(Number.isSafeInteger(eligible)&&eligible>=0&&eligible<quote.credits){
-        setSeedance26QuoteNotice(key26,'必要 '+quote.credits+' cr／2.6に使える '+eligible+' cr／あと '+(quote.credits-eligible)+' cr。'+(ownerQuote?'運営者の利用可能残高が不足しています。':'無料分は使えません。'));
-      }else setSeedance26QuoteNotice(key26,'消費クレジット：'+quote.credits);
-    }catch(_){setSeedance26QuoteNotice(key26,'見積もりの通信に失敗しました。');}
-    finally{seedance26QuoteLoading=false;updateCreditUi();}
-    return;
+    await requestSeedance26Quote(snap26,token);
+    return; // never initiate a charge from a quote or retry
   }
   const quote26=snap26?seedance26CurrentPrice():null;
   if(quote26?.viewOnly||Number.isSafeInteger(quote26?.eligiblePaidCredits)&&quote26.eligiblePaidCredits<quote26.credits){updateCreditUi();return;}
