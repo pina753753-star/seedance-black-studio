@@ -256,7 +256,20 @@ async function moderateContent(prompt, imageUrls, options = {}) {
   };
 }
 
+// Only the server-verified, newly generated image is passed to this helper.
+async function moderateGeneratedCharacterImage(image) {
+  const key=process.env.OPENAI_API_KEY || '';
+  const verified=require('./seedream-character-pilot').dataUrlImage(image?.dataUrl);
+  if(!key||!verified||verified.sha!==image.sha)return {ok:false,flagged:false,errorCode:'unverified_character_image'};
+  const result=await runSingleModerationRequest({
+    input:[{type:'image_url',image_url:{url:verified.dataUrl}}],imageUrl:verified.dataUrl,imageIndex:0
+  },key,DEFAULT_TIMEOUT_MS);
+  // Fail closed and do not echo generated image data in diagnostics or errors.
+  return {ok:result.ok===true,flagged:result.flagged===true,checkedImageCount:result.checkedImageCount||0};
+}
+
 module.exports = {
+  moderateGeneratedCharacterImage,
   moderateContent,
   normalizeImageUrls
 };

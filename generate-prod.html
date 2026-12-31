@@ -42,6 +42,20 @@
 </style>
 <script defer src="./acquisition.js?v=1"></script>
 <link rel="stylesheet" href="./assets/brand/model-discovery.css?v=1">
+<style>
+#characterPilot[hidden],#characterPilot [hidden]{display:none!important}
+#characterPilot{background:#111;border:1px solid #34363e;border-radius:20px;padding:18px}
+#characterPilot .pilotMarker{color:#cbb996;font-size:12px;font-weight:700}
+#characterPilot h1{font-size:24px;margin:6px 0 12px;text-align:left}
+#characterPilot h2{font-size:17px;margin:0 0 10px}
+#characterPilot p,#characterPilot label{line-height:1.6;color:#b7b8c1;font-size:13px}
+#characterPilot .pilotPanel{border:1px solid #33363c;background:#090909;border-radius:16px;padding:15px;margin:16px 0}
+#characterPilot textarea{width:100%;min-height:124px;border:1px solid #383941;border-radius:12px;background:#111;color:white;padding:12px;font:inherit;resize:vertical}
+#characterPilot .pilotAction{border:0;border-radius:12px;background:white;color:#141414;font:inherit;font-weight:750;width:100%;padding:14px;min-height:48px;margin-top:12px}
+#characterPilot .pilotAction:disabled{opacity:.4}
+#characterPilot img{display:block;width:100%;border-radius:12px;margin:10px 0}
+#characterPilot label{display:block;margin-top:12px}#characterPilot input{accent-color:#ded1a2}#characterPilot_message{color:#f3dca5;overflow-wrap:anywhere}
+</style>
 </head>
 <body>
 <main class="wrap">
@@ -69,6 +83,19 @@
 </div>
 
 <!-- 通常生成カード -->
+<section id="characterPilot" class="card" hidden style="margin-bottom:16px"><span class="pilotMarker">運営者限定 · 検証機能</span><h1>キャラクターを作る</h1>
+<p>架空の成人キャラクターをテキストから新規作成し、画像を確認してから動画にします。既存画像や実在人物の再現は対象外です。</p>
+<p id="characterPilot_message" role="status">利用状況を確認中…</p>
+<section class="pilotPanel" id="characterPilot_imagePanel" hidden><h2>1. キャラクター画像</h2>
+<textarea id="characterPilot_description" maxlength="1000" placeholder="架空の人物の服装、髪型、表情、構図など"></textarea>
+<label><input type="checkbox" id="characterPilot_original"> 実在人物ではない新規の架空キャラクターを作成する</label>
+<p>Seedream 5.5 · 1K · 16:9。検証用の原価 <span id="characterPilot_imagePrice">—</span>（運営費）。1日1回。画像はこの画面内でのみ使用できます。</p>
+<button type="button" class="pilotAction" id="characterPilot_makeImage" disabled>画像を作る</button></section>
+<section class="pilotPanel" id="characterPilot_videoPanel" hidden><h2>2. 画像を確認して動画を作る</h2><img id="characterPilot_preview" alt="新規作成したキャラクター画像">
+<p>Seedance 2.0 · 16:9 · 720p · 15秒。参考画像の利用可否は提供元が判定します。</p>
+<textarea id="characterPilot_videoPrompt" maxlength="3000" placeholder="シーン、動き、カメラワークを入力"></textarea>
+<button type="button" class="pilotAction" id="characterPilot_makeVideo" disabled>動画を作る</button></section>
+</section>
 <section class="card" id="mainCard">
 <div id="sbConfirmNotice" style="display:none;margin-bottom:12px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:12px 14px;color:#fff;font-size:12px;font-weight:700;line-height:1.6"></div>
 <div id="sbLockNotice" style="display:none;margin-bottom:12px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:12px 14px;color:#fff;font-size:12px;font-weight:700;line-height:1.6">画像・秒数・アスペクト比は、生成したプロンプトの内容と対応しているため変更できません。変更する場合は下の「絵コンテを作り直す」を押してください。</div>
@@ -2200,5 +2227,50 @@ $('sbRedoBtn').onclick=resetStoryboardInputs;
 // ========== END STORYBOARD ==========
 </script>
 <script src="./dance-kling.js?v=motion-duration-copy-20261115-1"></script>
+<script>
+(function(){
+'use strict';
+if(new URLSearchParams(location.search).get('character-pilot')!=='1')return;
+const $=id=>document.getElementById('characterPilot_'+id);
+document.getElementById('characterPilot').hidden=false;
+let config=null,asset=null,expires=0,busy=false,videoSubmitted=false,retryNotBefore=0;
+function msg(text){$('message').textContent=text}
+function refresh(){ $('makeImage').disabled=busy||!config||!!asset||!$('description').value.trim()||!$('original').checked;
+ $('makeVideo').disabled=busy||videoSubmitted||!asset||expires<=Date.now()||retryNotBefore>Date.now()||!$('videoPrompt').value.trim(); }
+async function api(path,body){
+ const token=await window.FlowVidAuthGuard.getVerifiedToken(window.flowvidSupabaseClient());
+ if(!token)throw Error('ログインの状態を確認してください。');
+ const r=await fetch(path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},cache:'no-store',...(body?{body:JSON.stringify(body)}:{})});
+ const data=await r.json();
+ if(!r.ok||data.ok!==true){
+  const e=Error((typeof data.message==='string'?data.message:'作成状況を確認できませんでした。')+(data.refunded===true?' クレジット返還済み。':''));
+  e.httpStatus=r.status;e.code=typeof data.error==='string'?data.error:'';e.retryAfterSeconds=data.retryAfterSeconds;throw e;
+ }
+ return data;
+}
+async function init(){try{config=await api('/api/seedream-character-pilot');$('imagePrice').textContent='$'+config.imageCostUsd.toFixed(2);$('makeVideo').textContent='動画を作る ✦ '+config.videoCredits;$('imagePanel').hidden=false;msg('');refresh()}catch(e){msg(e.message)}}
+for(const k of ['description','original','videoPrompt'])$(k).addEventListener('input',refresh);
+$('makeImage').onclick=async()=>{if($('makeImage').disabled)return;busy=true;refresh();msg('画像を作成しています。');try{
+ const data=await api('/api/seedream-character-pilot',{requestId:crypto.randomUUID(),description:$('description').value,originalCharacters:$('original').checked,confirmPilotCostUsd:config.imageCostUsd});
+ asset=data.asset;expires=Date.parse(data.expiresAt);if(!asset?.id||!/^data:image\/(jpeg|png);base64,/.test(asset.image)||!Number.isFinite(expires))throw Error('画像データを確認できませんでした。');
+ $('preview').src=asset.image;$('videoPanel').hidden=false;msg('画像ができました。確認して動画を作成してください。'+(data.costStatus==='pending_reconciliation'?' 画像の実際の原価は確認待ちです。':''));setTimeout(refresh,Math.max(0,expires-Date.now())+50);
+ }catch(e){asset=null;config=null;msg(e.message+' 再作成せず、状況を確認してください。')}finally{busy=false;refresh()}};
+$('makeVideo').onclick=async()=>{if($('makeVideo').disabled)return;busy=true;videoSubmitted=true;refresh();msg('動画生成を受け付けています。');try{
+ const data=await api('/api/seedance-start',{...config.video,prompt:$('videoPrompt').value,estimated_credits:config.videoCredits,character_pilot_asset:asset});
+ msg('受付完了。下の生成状況を確認してください。タスクID: '+String(data.taskId||''));if(typeof loadPendingTasks==='function')loadPendingTasks();
+ }catch(e){
+  // Only exact pre-reservation rejections may unlock the manual button.
+  // Accepted or uncertain requests remain locked, and no automatic POST is sent.
+  if((e.httpStatus===409&&e.code==='generation_already_in_progress')||(e.httpStatus===429&&e.code==='generation_cooldown_active')){
+   videoSubmitted=false;
+   const seconds=e.httpStatus===429?Math.max(1,Math.min(60,Number.isFinite(e.retryAfterSeconds)?e.retryAfterSeconds:60)):0;
+   retryNotBefore=Date.now()+seconds*1000;
+   if(seconds)setTimeout(refresh,seconds*1000+50);
+  }
+  msg(e.message+' 自動再送はしていません。')
+ }finally{busy=false;refresh()}};
+init();
+})();
+</script>
 </body>
 </html>
