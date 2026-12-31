@@ -1,4 +1,5 @@
 const {ownerPrefix:kling45ReferenceOwnerPrefix} = require('./_lib/kling45-reference');
+const {MAGI25_MODEL,magi25OwnerPrefix}=require('./_lib/magi25-policy');
 const { seedance26OwnerPrefix } = require('./_lib/seedance26-owned-images');
 const { createClient } = require('@supabase/supabase-js');
 const { requireConfirmedAuth } = require('./_lib/confirmed-auth.js');
@@ -178,7 +179,7 @@ module.exports = async function handler(req, res) {
     }
 
     const filename = path.split('/').pop() || `reference-${Date.now()}.jpg`;
-    const targetPrefix = ['bytedance/seedance-2.6','bytedance/seedance-2.6-flash'].includes(body.model) ? seedance26OwnerPrefix(auth.user.id) : body.model === 'kwaivgi/kling-v4.5-preview' && body.mode === 'reference_to_video' ? kling45ReferenceOwnerPrefix(auth.user.id) : 'seedance/';
+    const targetPrefix = body.model===MAGI25_MODEL ? magi25OwnerPrefix(auth.user.id) : ['bytedance/seedance-2.6','bytedance/seedance-2.6-flash'].includes(body.model) ? seedance26OwnerPrefix(auth.user.id) : body.model === 'kwaivgi/kling-v4.5-preview' && body.mode === 'reference_to_video' ? kling45ReferenceOwnerPrefix(auth.user.id) : 'seedance/';
     const targetPath = `${targetPrefix}${Date.now()}-${Math.random().toString(36).slice(2)}-${filename}`;
 
     const { error: uploadError } = await supabase.storage

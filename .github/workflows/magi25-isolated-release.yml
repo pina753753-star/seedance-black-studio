@@ -1,0 +1,44 @@
+name: MAGI-2.5 isolated release check
+on:
+  push:
+    branches: [codex/magi25]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    if: github.repository == 'pina753753-star/seedance-black-studio' && github.ref == 'refs/heads/codex/magi25'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: pina_seedance26_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pina_seedance26_fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: npm ci
+      - name: Existing and new model contract regression
+        run: node --test tests/magi25-candidate.test.js tests/magi25-policy.test.js tests/seedance26-paid-access.test.js tests/seedance26-flash.test.js tests/seedance26-buyer-ui.test.cjs tests/seedance26-resume.test.js tests/seedance26-submit-recovery.test.cjs tests/seedance26-recovery.test.js tests/seedance26-webhook-secret.test.js tests/seedance26-pina-price.test.js tests/seedance26-quote-floor.test.js tests/kling45-reference-contract.test.js tests/web-quote-guard.test.js tests/kling-prompt-fidelity.test.js tests/kling-dance.test.js tests/seedance-25-wavespeed.test.js tests/video-history-playback.test.js tests/history-aspect-display.test.js tests/model-discovery.test.js
+      - run: npm install --prefix "$RUNNER_TEMP/pina-fixture" --no-audit --no-fund --save-exact pg@8.16.3 playwright@1.58.2
+      - name: Isolated PostgreSQL and exact linked status / cron
+        working-directory: tests/seedance26-integration
+        run: NODE_PATH="$RUNNER_TEMP/pina-fixture/node_modules" PINA_LOCAL_POSTGRES_FIXTURE=true node --test request-db.test.cjs linked-status.test.cjs cron.test.cjs
+      - run: '"$RUNNER_TEMP/pina-fixture/node_modules/.bin/playwright" install --with-deps chromium'
+      - name: Mobile UI and model catalog synthetic interactions
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/pina-fixture/node_modules"
+          export PINA_USE_PLAYWRIGHT_CHROMIUM=true
+          node tests/magi25-browser.cjs
+          node tests/seedance26-buyer-browser.cjs
+          node tests/model-discovery-browser.cjs
+      - run: npm run build

@@ -1,5 +1,5 @@
 const { createClient } = require('@supabase/supabase-js');
-const {MODEL:SEEDANCE26_MODEL,FLASH_MODEL,LEGACY_FILTER}=require('./_lib/seedance26-reconcile');
+const {MODEL:SEEDANCE26_MODEL,FLASH_MODEL,MAGI25_MODEL,LEGACY_FILTER}=require('./_lib/seedance26-reconcile');
 
 const SUPABASE_URL = process.env.SUPABASE_URL || 'https://jflpjsdjmlkmkqfahxwy.supabase.co';
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
@@ -61,7 +61,7 @@ module.exports = async function handler(req, res) {
       .eq('user_id', user.id)
       .in('status', ['queued', 'processing'])
       // Keep unresolved 2.6 visible; the new authenticated task-status/UI still needs integration.
-      .or('created_at.gte.'+cutoffIso+',model.eq."'+SEEDANCE26_MODEL+'",model.eq."'+FLASH_MODEL+'"')
+      .or('created_at.gte.'+cutoffIso+',model.eq."'+SEEDANCE26_MODEL+'",model.eq."'+FLASH_MODEL+'",model.eq."'+MAGI25_MODEL+'"')
       .order('created_at', { ascending: false })
       .limit(10);
 

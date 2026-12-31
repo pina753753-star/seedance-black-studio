@@ -1,8 +1,9 @@
 'use strict';
-const {SEEDANCE_26_MODEL:MODEL,SEEDANCE_26_FLASH_MODEL:FLASH_MODEL,isSeedance26Model}=require('./seedance26');
+const {SEEDANCE_26_MODEL:MODEL,SEEDANCE_26_FLASH_MODEL:FLASH_MODEL}=require('./seedance26');
+const {MAGI25_MODEL,isRecoverableWaveSpeedModel:isSeedance26Model}=require('./magi25-policy');
 // Quoted literal avoids PostgREST punctuation ambiguities and retains legacy
 // model-null rows. These filters are constants, never user input.
-const LEGACY_FILTER='model.is.null,and(model.neq."'+MODEL+'",model.neq."'+FLASH_MODEL+'")';
+const LEGACY_FILTER='model.is.null,and(model.neq."'+MODEL+'",model.neq."'+FLASH_MODEL+'",model.neq."'+MAGI25_MODEL+'")';
 const WAVESPEED_TRACKED_OR_LEGACY=LEGACY_FILTER+',api_task_id.not.is.null';
 const MAX_PER_QUEUE=5;
 async function recoverQueue(db,selectRpc,refundRpc) {
@@ -37,4 +38,4 @@ async function reconcileSeedance26Unlinked(db){
   ]);
   return {claimed,preclaim};
 }
-module.exports={MODEL,FLASH_MODEL,isSeedance26Model,LEGACY_FILTER,WAVESPEED_TRACKED_OR_LEGACY,reconcileSeedance26Unlinked};
+module.exports={MODEL,FLASH_MODEL,MAGI25_MODEL,isSeedance26Model,LEGACY_FILTER,WAVESPEED_TRACKED_OR_LEGACY,reconcileSeedance26Unlinked};

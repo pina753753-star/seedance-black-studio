@@ -29,7 +29,7 @@ function fixture({task=makeTask(),body=result(),http=200,compete=null,failRead=f
    if(u.startsWith(base)){if(brokenStorage)return{...raw,ok:false,status:404,headers:{get:()=>''}};return raw;}
    throw Error('unexpected fetch '+u)
  };
- const deps={'./_lib/seedance26':require('../../api/_lib/seedance26'),'node:crypto':require('node:crypto'),'./_lib/credit-access':{taskRequiresWatermark:t=>t.settings.watermark_required,readSubscriptionAccess:async()=>({})},'@supabase/supabase-js':{createClient:()=>db},'./_lib/confirmed-auth.js':{requireConfirmedAuth:async()=>({ok:true,user:{id:authUser},supabase:db})},'./_lib/seedance26-reconcile':require('../../api/_lib/seedance26-reconcile')};
+ const deps={'./_lib/magi25-policy':require('../../api/_lib/magi25-policy'),'./_lib/seedance26':require('../../api/_lib/seedance26'),'node:crypto':require('node:crypto'),'./_lib/credit-access':{taskRequiresWatermark:t=>t.settings.watermark_required,readSubscriptionAccess:async()=>({})},'@supabase/supabase-js':{createClient:()=>db},'./_lib/confirmed-auth.js':{requireConfirmedAuth:async()=>({ok:true,user:{id:authUser},supabase:db})},'./_lib/seedance26-reconcile':require('../../api/_lib/seedance26-reconcile')};
  function load(file,more={}){const m={exports:{}};vm.runInNewContext(fs.readFileSync(file,'utf8'),{module:m,require:k=>more[k]||deps[k],process:{env:{SUPABASE_URL:'https://mock-project.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'mock',WAVESPEED_API_KEY:'mock',WATERMARK_SERVER_URL:'https://wm.invalid',CRON_SECRET:'mock'}},fetch,Buffer,URL,setTimeout,clearTimeout,console:{log(){},warn(){},error(){}}});return m.exports}
  const status=load('../../api/seedance-status.js');
  async function call(){let out={};await status({query:{id}}, {status(n){out.status=n;return this},json(v){out.body=JSON.parse(JSON.stringify(v));return this}});return out;}
@@ -54,3 +54,15 @@ test('cron rejects mismatched and only settles exact 2.6 provider completion',as
 test('legacy paid status path unchanged (not 2.6 result identity)',async()=>{let f=fixture({task:makeTask({model:'legacy-2.5'}),body:{data:{status:'completed',outputs:[video]}}});let r=await f.call();assert.equal(r.body.done,true);assert.equal(r.body.videoUrl,video);assert.ok(r.body.response);assert.equal(f.task.status,'completed')});
 
 test('Flash success and cross-model mismatch are distinguished',async()=>{const flash=model+'-flash';let f=fixture({task:makeTask({model:flash}),body:result({model:flash+'/text-to-video'})});assert.equal((await f.call()).body.videoUrl,video);let wrong=fixture({task:makeTask({model:flash}),body:result()});noLeak(await wrong.call());assert.equal(wrong.task.status,'processing')});
+
+test('MAGI-2.5 completion, cross-model mismatch and atomic failed refund use exact protected flow',async()=>{
+ const magi='sand-ai/magi-2.5';
+ const task=makeTask({model:magi,credit_cost:55});
+ const f=fixture({task,body:result({model:magi+'/text-to-video'})});
+ assert.equal((await f.call()).body.videoUrl,video);assert.equal(f.task.status,'completed');
+ const mismatch=fixture({task:makeTask({model:magi}),body:result()});
+ noLeak(await mismatch.call());assert.equal(mismatch.task.status,'processing');
+ const failed=fixture({task:makeTask({model:magi}),body:result({model:magi+'/text-to-video',status:'failed'})});
+ assert.equal((await failed.call()).body.refunded,true);
+ assert.equal(failed.calls.filter(x=>x[0]==='rpc'&&x[1]==='refund_generation_task_atomic').length,1);
+});

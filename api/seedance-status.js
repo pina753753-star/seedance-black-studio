@@ -9,7 +9,7 @@ const SUPABASE_URL = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABAS
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_ANON_KEY || '';
 const VIDEO_BUCKET = process.env.FLOWVID_VIDEO_BUCKET || 'reference-images';
 const CREDIT_RATE = 110;
-const {isSeedance26Model}=require('./_lib/seedance26');
+const {isRecoverableWaveSpeedModel:isSeedance26Model}=require('./_lib/magi25-policy');
 const SEEDANCE26_MODES = Object.freeze({
   text_to_video: 'text-to-video', image_to_video: 'image-to-video', reference_to_video: 'reference-to-video'
 });

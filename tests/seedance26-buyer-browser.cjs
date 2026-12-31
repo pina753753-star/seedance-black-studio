@@ -5,7 +5,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const html=fs.readFileSync(path.join(__dirname,'../generate-prod.html'),'utf8');
 (async()=>{
- const browser=await chromium.launch({...(process.env.PINA_USE_PLAYWRIGHT_CHROMIUM==='true'?{}:{executablePath:'/usr/bin/chromium'}),args:['--no-sandbox']});
+ const browser=await chromium.launch({...(process.env.PINA_USE_PLAYWRIGHT_CHROMIUM==='true'?{}:{executablePath:process.env.CHROMIUM_BIN||'/usr/bin/chromium'}),args:['--no-sandbox']});
  try{
  const fixtures=[
   {label:'free-only',resolution:'720p',responses:[{status:403,error:'seedance26_credits_required'}],expect:'無料クレジットを使えません'},

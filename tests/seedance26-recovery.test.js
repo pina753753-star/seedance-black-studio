@@ -78,18 +78,20 @@ const vm = require('node:vm');
 const path = require('node:path');
 const policyModule = require('../api/_lib/seedance26-start-policy');
 const coreCode = fs.readFileSync(path.join(__dirname,'../api/_lib/seedance-start.js'),'utf8');
-function mockCore({changed=false, gate=true, stopped=false, confirmed=180, providerOk=false, input=text, active=true, debitResult=null, rpcOverride=null, recoveryReady=true, secretReady=true, providerFixture=null}={}) {
+function mockCore({changed=false, gate=true, stopped=false, confirmed=180, providerOk=false, input=text, active=true, debitResult=null, rpcOverride=null, recoveryReady=true, secretReady=true, providerFixture=null,magi=false,magiFlags=true,livePrice=0.5,accountAllowed=true,paidSub=500}={}) {
  const observed=[];
  const env={VERCEL_ENV:'preview',SEEDANCE26_PREVIEW_QUOTE:'true',SEEDANCE26_PREVIEW_GENERATION:gate?'true':'false',SEEDANCE26_PREVIEW_QUOTE_USER_ID:'owner',WAVESPEED_API_KEY:'mock',SEEDANCE26_QUOTE_FX_SEN:'18000',SEEDANCE26_QUOTE_NET_CREDIT_MILLI_YEN:'2500',SEEDANCE26_QUOTE_RESERVE_BPS:'12000',SEEDANCE26_QUOTE_MAX_CREDITS:'500'};
  env.SUPABASE_URL='https://test.supabase.co';
  env.SEEDANCE26_RECOVERY_ENABLED=recoveryReady?'true':'false';env.SEEDANCE26_WEBHOOK_SECRET='whsec_fixture_only';env.VERCEL_URL='fixture.vercel.app';
- const fingerprint=policyModule.prepareSeedance26Start(input,{userId:'owner',env}).fingerprint;
+ const magiPolicy=require('../api/_lib/magi25-policy');
+ if(magi){Object.assign(env,{VERCEL_ENV:'production',VERCEL_GIT_REPO_ID:'1242448862',VERCEL_GIT_COMMIT_REF:'main',MAGI25_GENERATION_ENABLED:magiFlags?'true':'false',MAGI25_CONTRACT_VERIFIED:'true',MAGI25_COMMERCIAL_VERIFIED:'true',MAGI25_DB_READY:'true',SEEDANCE26_WEBHOOK_SECRET:'whsec_'+Buffer.alloc(32,1).toString('base64')});}
+ const fingerprint=(magi?magiPolicy.prepareMagi25Start:policyModule.prepareSeedance26Start)(input,{userId:'owner',env}).fingerprint;
  const body={...input,prompt:changed?'別の文章':input.prompt,estimated_credits:confirmed,seedance26_quote_fingerprint:fingerprint,client_request_id:'00000000-0000-4000-8000-000000000123'};
  const m={exports:{}};
  const db={
   from(table){
    const q={eq:()=>q,in:()=>q,is:()=>q,select:()=>q,
-     update(v){observed.push(['update',v]);return q;},maybeSingle:async()=>({data:{purchased_credits:1000}}),
+     update(v){observed.push(['update',v]);return q;},maybeSingle:async()=>({data:magi?{subscription_credits:paidSub,purchased_credits:0,subscription_expires_at:new Date(Date.now()+86400000).toISOString()}:{purchased_credits:1000}}),
      then(resolve){resolve({data:[{id:'task'}]});}};
    return q;
   },
@@ -99,7 +101,7 @@ function mockCore({changed=false, gate=true, stopped=false, confirmed=180, provi
    switch(name){
     case 'seedance26_reserve_request':return {data:{task_id:'task'}};
     case 'deduct_generation_credits_atomic':throw new Error('Legacy debit is unsafe for Seedance 2.6');
-    case 'deduct_seedance26_paid_generation_credits_atomic':return debitResult||{data:{ok:true,deducted:180,from_purchased:180}};
+    case 'deduct_seedance26_paid_generation_credits_atomic':return debitResult||{data:{ok:true,deducted:magi?55:180,from_purchased:magi?0:180,from_subscription:magi?55:0}};
     case 'refund_generation_task_atomic':return {data:{ok:true,code:'refunded'}};
     case 'seedance26_claim_submit':return {data:{ok:true,code:'claimed'}};
     case 'seedance26_link_submit':return {data:{ok:true,code:'linked'}};
@@ -111,6 +113,7 @@ function mockCore({changed=false, gate=true, stopped=false, confirmed=180, provi
  let controlChecks=0;
  const auth=async()=>({ok:true,user:{id:'owner'},supabase:db});
  const deps={
+  './magi25-policy':require('../api/_lib/magi25-policy'),
   './seedance26-submit-adapter':require('../api/_lib/seedance26-submit-adapter'),
   './seedance26-webhook-secret':{...require('../api/_lib/seedance26-webhook-secret'),resolveWebhookSecret:async()=>secretReady?'whsec_fixture_only':null},
   './seedance26-start-policy':{...policyModule,resolveSeedance26StartPrice:(req,body,env)=>policyModule.resolveSeedance26StartPrice(req,body,env,async(input)=>{
@@ -123,13 +126,17 @@ function mockCore({changed=false, gate=true, stopped=false, confirmed=180, provi
    return ++controlChecks===3 && stopped ? {ok:false,status:503,body:{ok:false,error:'stopped'}} : {ok:true};
   }},
   './reference-dance.js':{klingDance:{KLING_DANCE_METHOD:'motion',parseKlingDanceMethod:()=>''}},
-  './video-plan-entitlements.js':{getSeedance25Entitlement:async()=>({ok:true,allowed:true,plan:'premium',hasActiveSubscription:active})},
+  './video-plan-entitlements.js':{getSeedance25Entitlement:async()=>({ok:true,allowed:accountAllowed,plan:'premium',hasActiveSubscription:active,accountStatus:'active',watermarkRequired:!active})},
   './reference-audio.js':{normalizeReferenceAudioPaths:()=>({ok:true,paths:[]}),createReferenceAudioSignedUrls:async()=>({ok:true,urls:[]})},
   './openai-moderation.js':{moderateContent:async(p,images)=>{observed.push(['moderation',p,images]);return{};}},
   './moderation-decision.js':{resolveModerationDecision:async()=>({ok:true,allow:true})},
   './video-provider-prompt.js':{buildProviderPrompt:()=> 'rewrite should not reach provider'}
  };
  vm.runInNewContext(coreCode,{module:m,require:id=>deps[id]||{},process:{env},console:{log(){},warn(){},error(){}},fetch:async(u,o)=>{
+   if(magi&&u==='https://api.wavespeed.ai/api/v3/model/price'){
+      const price=JSON.parse(o.body);observed.push(['magi-quote',price]);
+      return {ok:true,json:async()=>({code:200,data:{model_id:price.model_id,currency:'USD',price:livePrice,discounted_price:livePrice}})};
+   }
    observed.push(['send',u,JSON.parse(o.body)]);
    if(providerFixture)return providerFixture(u,o);
    const endpoint=new URL(u).pathname.replace('/api/v3/','');
@@ -227,7 +234,7 @@ test('actual UI snapshot distinguishes text, inherited aspect keyframe, and orde
  const portion=html.slice(html.indexOf('function seedance26Snapshot()'),html.indexOf('function seedance26CurrentPrice()'));
  const resolved={model:{value:SEEDANCE_26_MODEL},duration:{value:'5'},resolution:{value:'4k'},prompt:{value:prompt},seedance26Audio:{checked:false},aspect:{value:'9:16'}};
  const refs=[owned('b.png'),owned('a.png')];
- const ctx={seedance26Selected:()=>true,sbLocked:false,SEEDANCE26_MODEL:SEEDANCE_26_MODEL,SEEDANCE26_FLASH_MODEL:'bytedance/seedance-2.6-flash',$:k=>resolved[k],mode:'text_to_video',
+ const ctx={seedance26Selected:()=>true,sbLocked:false,SEEDANCE26_MODEL:SEEDANCE_26_MODEL,SEEDANCE26_FLASH_MODEL:'bytedance/seedance-2.6-flash',MAGI25_MODEL:'sand-ai/magi-2.5',$:k=>resolved[k],mode:'text_to_video',
    imgAsset:{status:'completed',url:refs[0]},seedance26LastAsset:{status:'completed',url:refs[1]},urls:refs,currentModeAssetList:()=>[]};
  vm.createContext(ctx);
  vm.runInContext(portion,ctx);
@@ -314,4 +321,40 @@ test('actual start handler fails closed before reserve or paid debit when webhoo
  const h=mockCore({secretReady:false});await h.run();
  assert.equal(h.result.status,503);assert.equal(h.result.body.error,'seedance26_unavailable');
  assert.deepEqual(h.observed.map(x=>x[0]),['quote']);
+});
+
+const magiModel='sand-ai/magi-2.5',magiInput={model:magiModel,mode:'text_to_video',prompt:'猫が歩く。\n「ただいま」',duration:5,resolution:'1080p',aspect_ratio:'9:16',generate_audio:true};
+test('MAGI actual start handler denies unavailable, stale, unsubscribed, wrong resolution, changed credit and high quote before paid reservation',async()=>{
+ for(const change of [{magiFlags:false},{changed:true},{active:false},{confirmed:50},{livePrice:1},{input:{...magiInput,resolution:'720p'}},{accountAllowed:false}]){
+  const h=mockCore({magi:true,confirmed:55,input:magiInput,...change});await h.run();
+  assert.ok(h.result.status>=400,JSON.stringify(h.result));
+  assert.ok(h.observed.every(x=>!['seedance26_reserve_request','deduct_seedance26_paid_generation_credits_atomic','send'].includes(x[0])));
+ }
+});
+test('MAGI real handler preserves prompt, exact price, paid-only debit and durable provider claim',async()=>{
+ const h=mockCore({magi:true,confirmed:55,input:magiInput,providerOk:true});await h.run();
+ assert.equal(h.result.status,202,JSON.stringify(h.result));
+ assert.equal(h.result.body.model,magiModel);assert.equal(h.result.body.creditCost,55);
+ const reserve=h.observed.find(x=>x[0]==='seedance26_reserve_request');assert.equal(reserve[1].p_model,magiModel);assert.equal(reserve[1].p_resolution,'1080p');
+ const {resolution,model,mode,...payload}=magiInput;
+ const send=h.observed.find(x=>x[0]==='send');assert.equal(new URL(send[1]).pathname,'/api/v3/sand-ai/magi-2.5/text-to-video');assert.deepEqual(send[2],payload);
+ assert.equal(h.observed.find(x=>x[0]==='deduct_seedance26_paid_generation_credits_atomic')[1].p_credit_cost,55);
+ assert.ok(h.observed.findIndex(x=>x[0]==='seedance26_claim_submit')<h.observed.findIndex(x=>x[0]==='send'));
+});
+test('MAGI actual image-reference handler moderates and sends exact owned order; wrong owner rejected',async()=>{
+ const prefix=require('../api/_lib/magi25-policy').magi25OwnerPrefix('owner');
+ const base='https://test.supabase.co/storage/v1/object/public/reference-images/'+prefix,a=base+'a.png',b=base+'b.png';
+ const input={...magiInput,mode:'reference_to_video',prompt:'  @image_1\n「猫！」 @image_2 ',reference_urls:[b,a]};
+ const h=mockCore({magi:true,confirmed:55,input,providerOk:true});await h.run();
+ assert.equal(h.result.status,202,JSON.stringify(h.result));
+ const moderated=h.observed.find(x=>x[0]==='moderation');assert.deepEqual(Array.from(moderated[2]),[b,a]);assert.equal(moderated[1],input.prompt);
+ const send=h.observed.find(x=>x[0]==='send');assert.deepEqual(send[2].images,[b,a]);assert.equal(send[2].prompt,input.prompt);
+ const wrong=mockCore({magi:true,confirmed:55,input:{...input,reference_urls:['https://other.example/a.png',a]}});await wrong.run();
+ assert.equal(wrong.result.status,400);assert.ok(!wrong.observed.some(x=>x[0]==='send'));
+});
+test('MAGI request on definite rejection returns one durable refund, no generic debit or retry',async()=>{
+ const h=mockCore({magi:true,confirmed:55,input:magiInput});await h.run();
+ assert.equal(h.result.status,502,JSON.stringify(h.result));assert.equal(h.result.body.refunded,true);
+ assert.equal(h.observed.filter(x=>x[0]==='send').length,1);
+ assert.equal(h.observed.filter(x=>x[0]==='seedance26_refund_unlinked').length,1);
 });
