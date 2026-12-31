@@ -2233,16 +2233,19 @@ $('sbRedoBtn').onclick=resetStoryboardInputs;
 if(new URLSearchParams(location.search).get('character-pilot')!=='1')return;
 const $=id=>document.getElementById('characterPilot_'+id);
 document.getElementById('characterPilot').hidden=false;
-let config=null,asset=null,expires=0,busy=false,videoSubmitted=false;
+let config=null,asset=null,expires=0,busy=false,videoSubmitted=false,retryNotBefore=0;
 function msg(text){$('message').textContent=text}
 function refresh(){ $('makeImage').disabled=busy||!config||!!asset||!$('description').value.trim()||!$('original').checked;
- $('makeVideo').disabled=busy||videoSubmitted||!asset||expires<=Date.now()||!$('videoPrompt').value.trim(); }
+ $('makeVideo').disabled=busy||videoSubmitted||!asset||expires<=Date.now()||retryNotBefore>Date.now()||!$('videoPrompt').value.trim(); }
 async function api(path,body){
  const token=await window.FlowVidAuthGuard.getVerifiedToken(window.flowvidSupabaseClient());
  if(!token)throw Error('ログインの状態を確認してください。');
  const r=await fetch(path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},cache:'no-store',...(body?{body:JSON.stringify(body)}:{})});
  const data=await r.json();
- if(!r.ok||data.ok!==true)throw Error((typeof data.message==='string'?data.message:'作成状況を確認できませんでした。')+(data.refunded===true?' クレジット返還済み。':''));
+ if(!r.ok||data.ok!==true){
+  const e=Error((typeof data.message==='string'?data.message:'作成状況を確認できませんでした。')+(data.refunded===true?' クレジット返還済み。':''));
+  e.httpStatus=r.status;e.code=typeof data.error==='string'?data.error:'';e.retryAfterSeconds=data.retryAfterSeconds;throw e;
+ }
  return data;
 }
 async function init(){try{config=await api('/api/seedream-character-pilot');$('imagePrice').textContent='$'+config.imageCostUsd.toFixed(2);$('makeVideo').textContent='動画を作る ✦ '+config.videoCredits;$('imagePanel').hidden=false;msg('');refresh()}catch(e){msg(e.message)}}
@@ -2255,7 +2258,17 @@ $('makeImage').onclick=async()=>{if($('makeImage').disabled)return;busy=true;ref
 $('makeVideo').onclick=async()=>{if($('makeVideo').disabled)return;busy=true;videoSubmitted=true;refresh();msg('動画生成を受け付けています。');try{
  const data=await api('/api/seedance-start',{...config.video,prompt:$('videoPrompt').value,estimated_credits:config.videoCredits,character_pilot_asset:asset});
  msg('受付完了。下の生成状況を確認してください。タスクID: '+String(data.taskId||''));if(typeof loadPendingTasks==='function')loadPendingTasks();
- }catch(e){msg(e.message+' 自動再送はしていません。')}finally{busy=false;refresh()}};
+ }catch(e){
+  // Only exact pre-reservation rejections may unlock the manual button.
+  // Accepted or uncertain requests remain locked, and no automatic POST is sent.
+  if((e.httpStatus===409&&e.code==='generation_already_in_progress')||(e.httpStatus===429&&e.code==='generation_cooldown_active')){
+   videoSubmitted=false;
+   const seconds=e.httpStatus===429?Math.max(1,Math.min(60,Number.isFinite(e.retryAfterSeconds)?e.retryAfterSeconds:60)):0;
+   retryNotBefore=Date.now()+seconds*1000;
+   if(seconds)setTimeout(refresh,seconds*1000+50);
+  }
+  msg(e.message+' 自動再送はしていません。')
+ }finally{busy=false;refresh()}};
 init();
 })();
 </script>

@@ -13,7 +13,7 @@ const fixture='<meta charset="utf-8"><meta name="viewport" content="width=device
  try{
   const page=await b.newPage({viewport:{width:390,height:844},deviceScaleFactor:2});
   const calls=[];
-  let allowed=false;
+  let allowed=false,videoResponse="cooldown";
   await page.route('**/*',async r=>{
     const u=new URL(r.request().url());
     if(u.origin!=='https://fixture.invalid')return r.abort();
@@ -28,6 +28,9 @@ const fixture='<meta charset="utf-8"><meta name="viewport" content="width=device
     }
     if(u.pathname==='/api/seedance-start'&&method==='POST'){
       assert.deepEqual(r.request().postDataJSON().character_pilot_asset,asset);assert.equal(r.request().postDataJSON().estimated_credits,285);
+      if(videoResponse==='cooldown')return r.fulfill({status:429,json:{ok:false,error:'generation_cooldown_active',message:'少し待ってください。',retryAfterSeconds:1}});
+      if(videoResponse==='active')return r.fulfill({status:409,json:{ok:false,error:'generation_already_in_progress',message:'動画が生成中です。'}});
+      if(videoResponse==='uncertain')return r.fulfill({status:502,json:{ok:false,error:'unknown',message:'結果を確認できません。'}});
       return r.fulfill({status:202,json:{ok:true,taskId:'fixture-job'}});
     }
     return r.abort();
@@ -43,8 +46,22 @@ const fixture='<meta charset="utf-8"><meta name="viewport" content="width=device
   assert.equal(calls.filter(c=>c[1]==='POST').length,1);
   await page.locator('#characterPilot_videoPrompt').fill('大きなキッチンで大掃除し、最後にハイタッチ。');
   if(process.env.PINA_PILOT_SCREENSHOT)await page.screenshot({path:process.env.PINA_PILOT_SCREENSHOT,fullPage:true});
-  await page.locator('#characterPilot_makeVideo').click();await page.getByText(/受付完了/).waitFor({timeout:3000});
-  assert.equal(calls.filter(c=>c[1]==='POST').length,2);assert.equal(await page.locator('#characterPilot_makeVideo').isDisabled(),true);
-  console.log('3 browser scenarios passed: ordinary page, unauthorized, owner two explicit steps; network mocked entirely.');
+  const videoButton=page.locator('#characterPilot_makeVideo');
+  await videoButton.click();await page.getByText(/少し待ってください/).waitFor();
+  assert.equal(await videoButton.isDisabled(),true);
+  await page.waitForFunction(()=>!document.getElementById('characterPilot_makeVideo').disabled,{},{timeout:3000});
+  assert.equal(calls.filter(c=>c[1]==='POST').length,2);
+  videoResponse='active';await videoButton.click();await page.getByText(/動画が生成中/).waitFor();
+  assert.equal(await videoButton.isDisabled(),false);
+  assert.equal(await page.locator('#characterPilot_preview').getAttribute('src'),image);
+  videoResponse='accepted';await videoButton.click();await page.getByText(/受付完了/).waitFor({timeout:3000});
+  assert.equal(calls.filter(c=>c[1]==='POST').length,4);assert.equal(await videoButton.isDisabled(),true);
+  // An unknown provider result stays locked; no automatic resubmission.
+  await page.reload();await page.locator('#characterPilot_imagePanel').waitFor();
+  await page.locator('#characterPilot_description').fill('架空の成人清掃スタッフ');await page.locator('#characterPilot_original').check();await page.locator('#characterPilot_makeImage').click();
+  await page.locator('#characterPilot_videoPanel').waitFor();await page.locator('#characterPilot_videoPrompt').fill('大掃除');
+  videoResponse='uncertain';await videoButton.click();await page.getByText(/結果を確認できません/).waitFor();
+  assert.equal(await videoButton.isDisabled(),true);assert.equal(calls.filter(c=>c[0]==='/api/seedance-start'&&c[1]==='POST').length,4);
+  console.log('Owner browser scenarios passed: ordinary page, unauthorized, two explicit steps, cooldown and active manual retry, uncertain lock; network mocked entirely.');
  }finally{await b.close()}
 })().catch(e=>{console.error(e);process.exit(1)});
