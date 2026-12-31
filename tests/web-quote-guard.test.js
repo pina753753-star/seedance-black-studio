@@ -56,7 +56,7 @@ async function runStart(bodyOverrides = {}, { balance = 5000, hooks = {} } = {})
     './confirmed-auth.js': { requireConfirmedAuth: async () => ({ ok: true, user: { id: USER, email: 'user@example.test' }, supabase: db }) },
     './owner-model-credit-access': {ownerModelCreditAccess:async()=>hooks.ownerModelAccess||{enabled:false,freeCredits:0,eligibleCredits:0}},
     './seedream-character-pilot': { ...realCharacter, verifyVideoAsset:(db,user,body)=>realCharacter.verifyVideoAsset(db,user,body,hooks.characterPilot?.env||{}),authorize:(db,user)=>realCharacter.authorize(db,user,hooks.characterPilot?.env||{}) },
-    './openai-moderation.js': { moderateGeneratedCharacterImage:async(image)=>{events.push('character-image-moderation');calls.characterImage=image;return hooks.characterPilot?.imageSafety||{ok:true,flagged:false,checkedImageCount:1}}, moderateContent: async (prompt, images) => { events.push('moderation'); calls.moderation.push({ prompt, images }); return { ok: true, categories: [] }; } },
+    './openai-moderation.js': { moderateGeneratedCharacterImage:async(image)=>{events.push('character-image-moderation');calls.characterImage=image;return hooks.characterPilot?.imageSafety||{ok:true,flagged:false,checkedImageCount:1}}, moderateContent: async (prompt, images, options) => { events.push('moderation'); calls.moderationOptions=options; calls.moderation.push({ prompt, images }); return { ok: true, categories: [] }; } },
     './moderation-decision.js': { resolveModerationDecision: async () => hooks.moderationDecision || ({ ok: true, allow: true }) },
     './generation-control.js': { checkGenerationControl: async () => ({ ok: true }) },
     './credit-access': { readSubscriptionAccess: async () => ({ ...access }) },
@@ -275,6 +275,7 @@ test('normal request actually runs audio normalization, moderation, reserve, ded
   assert.equal(r.calls.normalize[0].userId, USER);
   assert.equal(r.calls.moderation.length, 1);
   assert.equal(r.calls.moderation[0].prompt, 'A calm lake');
+  assert.equal(r.calls.moderationOptions.retryTransient,true);
   const order = r.events.filter(e => ['moderation', 'reserve_generation_task', 'deduct_generation_credits_atomic', 'provider'].includes(e));
   assert.deepEqual(order, ['moderation', 'reserve_generation_task', 'deduct_generation_credits_atomic', 'provider']);
 });
@@ -927,4 +928,13 @@ test('owner-only Kling 4.5 reference may spend grant pool, keeps exact price, sa
  const failed=await runK45ref({}, {ownerModelAccess:{enabled:true,freeCredits:3628,eligibleCredits:3628},providerReject:true});
  assert.equal(failed.res.body.refunded,true);
  assert.equal(failed.rpcCalls.filter(c=>c.name==='refund_generation_task_atomic').length,1);
+});
+
+test('ordinary Seedance 2.5 reference 15s 720p opts into bounded transient recovery, charges exactly once', async()=>{
+ const body={model:'bytedance/seedance-2.5-standard',mode:'reference_to_video',duration:15,resolution:'720p',reference_urls:['https://example.com/horse.png'],estimated_credits:495};
+ const r=await runStart(body);
+ assert.equal(r.res.code,202,JSON.stringify(r.res.body));
+ assert.equal(r.calls.moderationOptions.retryTransient,true);
+ assert.equal(deductions(r).length,1);assert.equal(deductions(r)[0].args.p_credit_cost,495);
+ assert.equal(r.providerCalls.length,1);
 });
