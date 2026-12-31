@@ -32,8 +32,8 @@ test('missing balance or read error does not display false zero',async()=>{
 test('ordinary low balance remains generic and paid-only is passed on preflight and 402',()=>{
  const {ctx,creditStatus}=fixture({});
  ctx.showCreditShortage(20,5);assert.match(creditStatus.innerHTML,/現在: 5 cr/);assert.doesNotMatch(creditStatus.innerHTML,/無料・運営付与/);
- assert.match(html,/showCreditShortage\(c,balance,kling45Ref,creditBalance\?\.total/);
- assert.match(html,/showCreditShortage\(data\?\.required\|\|c,_bal,kling45Ref,refreshed\?\.total/);
+ assert.match(html,/showCreditShortage\(c,balance,paidKling45Ref,creditBalance\?\.total/);
+ assert.match(html,/showCreditShortage\(data\?\.required\|\|c,_bal,paidResponse,refreshed\?\.total/);
  assert.match(html,/getBalance\(\{paidOnly:true,withBreakdown:true\}\)/);
 });
 test('profile shows all balance categories, with totals unchanged',()=>{

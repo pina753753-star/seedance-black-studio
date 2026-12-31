@@ -1,4 +1,5 @@
 const { readSubscriptionAccess } = require('./credit-access');
+const { ownerModelCreditAccess } = require('./owner-model-credit-access');
 const { createClient } = require('@supabase/supabase-js');
 const { moderateContent, moderateGeneratedCharacterImage } = require('./openai-moderation.js');
 const characterPilot = require('./seedream-character-pilot');
@@ -187,9 +188,9 @@ function serviceClient() {
 // Deducts the balance and writes all per-pool charge ledger rows in one DB
 // transaction. The task row and balance row are locked by the RPC, and a retry
 // for the same task returns the existing charge instead of deducting twice.
-async function checkAndDeduct(db, userId, creditCost, taskId, standardSubscriptionAccess = false, freeCreditAccess = false, seedance26PaidOnly = false, kling45ReferencePaidOnly = false) {
+async function checkAndDeduct(db, userId, creditCost, taskId, standardSubscriptionAccess = false, freeCreditAccess = false, seedance26PaidOnly = false, kling45ReferencePaidOnly = false, ownerCredits = false) {
   try {
-    const { data, error } = await db.rpc(kling45ReferencePaidOnly ? 'deduct_kling45_reference_paid_credits_atomic' : seedance26PaidOnly
+    const { data, error } = await db.rpc(ownerCredits ? 'deduct_owner_model_credits_atomic' : kling45ReferencePaidOnly ? 'deduct_kling45_reference_paid_credits_atomic' : seedance26PaidOnly
       ? 'deduct_seedance26_paid_generation_credits_atomic'
       : freeCreditAccess
       ? 'deduct_free_generation_credits_atomic'
@@ -593,15 +594,17 @@ return async function handler(req, res) {
     let klingOrientation = 'image';
     let generationPlan = 'free';
     let generationAccess;
+    const ownerAccess=(isSeedance26||isKling45Reference)?await ownerModelCreditAccess(db,user,process.env):{enabled:false,freeCredits:0};
+    const ownerFree=ownerAccess.enabled===true&&ownerAccess.freeCredits>0;
     if (isSeedance26) {
-      generationAccess = await getSeedance25Entitlement(db, user.id, { paidOnly: true });
-      if (generationAccess.ok && (!generationAccess.allowed || generationAccess.freeCreditAccess === true)) return res.status(403).json({ok:false,error:'seedance26_credits_required',message:'Seedance 2.6は、有効なサブスクまたは確認済みの購入クレジットで利用できます。'});
+      generationAccess = await getSeedance25Entitlement(db, user.id, { paidOnly: !ownerFree });
+      if (generationAccess.ok && (!generationAccess.allowed || (!ownerFree&&generationAccess.freeCreditAccess === true))) return res.status(403).json({ok:false,error:'seedance26_credits_required',message:'Seedance 2.6は、有効なサブスクまたは確認済みの購入クレジットで利用できます。'});
       generationPlan = generationAccess.plan;
     }
     if (isKling45 || isKling40) {
-      const entitlement = await getSeedance25Entitlement(db, user.id, isKling45Reference ? {paidOnly:true} : undefined);
+      const entitlement = await getSeedance25Entitlement(db, user.id, isKling45Reference ? {paidOnly:!ownerFree} : undefined);
       if (!entitlement.ok) return res.status(503).json({ ok: false, error: 'plan_check_unavailable' });
-      if (isKling45Reference && (!entitlement.allowed || entitlement.freeCreditAccess === true)) return res.status(403).json({ok:false,error:'kling45_reference_paid_credits_required',message:'Kling 4.5のリファレンスは有効なサブスクまたは購入クレジットで利用できます。'});
+      if (isKling45Reference && (!entitlement.allowed || (!ownerFree&&entitlement.freeCreditAccess === true))) return res.status(403).json({ok:false,error:'kling45_reference_paid_credits_required',message:'Kling 4.5のリファレンスは有効なサブスクまたは購入クレジットで利用できます。'});
       if (!entitlement.allowed) return res.status(403).json({ ok: false, error: isKling45 ? 'kling45_credits_required' : 'kling40_credits_required', message: 'Klingの利用には使用可能なクレジットが必要です。' });
       generationAccess = entitlement;
       generationPlan = entitlement.plan;
@@ -642,6 +645,7 @@ return async function handler(req, res) {
       }
     }
     if (!generationAccess.ok) return res.status(503).json({ ok: false, error: 'plan_check_unavailable' });
+    if(ownerFree)generationAccess={...generationAccess,freeCreditAccess:true,hasPurchasedAccess:false,ownerModelCreditAccess:true};
     if (generationAccess.accountStatus && generationAccess.accountStatus !== 'active') return res.status(403).json({ ok: false, error: 'account_restricted' });
     // New requests only: never rewrite existing tasks, output policy or balances.
     if ((resolution === '1080p' || (isSeedance26 && resolution === '4k')) && generationAccess.hasActiveSubscription !== true) {
@@ -902,13 +906,14 @@ return async function handler(req, res) {
       .select('free_credits,subscription_credits,purchased_credits')
       .eq('user_id', user.id)
       .maybeSingle();
-    const total = (isKling45Reference ? 0 : Number(bal?.free_credits || 0)) + Number(bal?.subscription_credits || 0) + Number(bal?.purchased_credits || 0);
+    const total = (isKling45Reference && !ownerFree ? 0 : Number(bal?.free_credits || 0)) + Number(bal?.subscription_credits || 0) + Number(bal?.purchased_credits || 0);
     if (total < creditCost) {
       return res.status(402).json({
         ok: false,
         error: `クレジット不足です（残高: ${total}、必要: ${creditCost}）`,
         balance: total,
-        required: creditCost
+        required: creditCost,
+        ...(isKling45Reference?{creditScope:ownerFree?'owner':'paid'}:{})
       });
     }
 
@@ -967,7 +972,7 @@ return async function handler(req, res) {
       let originError = null;
       try {
         const originResult = await db.from('generation_tasks')
-          .update({ settings: { ...(uiOrigin ? { ui_origin: uiOrigin } : {}), watermark_required: generationAccess.watermarkRequired !== false, purchase_access_required: generationAccess.hasPurchasedAccess === true, free_credit_access: generationAccess.freeCreditAccess === true, standard_subscription_access: generationAccess.standardSubscriptionAccess === true }, updated_at: new Date().toISOString() })
+          .update({ settings: { ...(uiOrigin ? { ui_origin: uiOrigin } : {}), watermark_required: generationAccess.watermarkRequired !== false, purchase_access_required: generationAccess.hasPurchasedAccess === true, free_credit_access: generationAccess.freeCreditAccess === true, standard_subscription_access: generationAccess.standardSubscriptionAccess === true, ...(ownerFree?{owner_model_credit_access:true}:{}) }, updated_at: new Date().toISOString() })
           .eq('id', taskId)
           .eq('user_id', user.id)
           .eq('status', 'queued')
@@ -1055,7 +1060,7 @@ return async function handler(req, res) {
     }
 
     // Deduct balance + ledger rows in one DB transaction.
-    deduction = await checkAndDeduct(db, user.id, creditCost, taskId, generationAccess.standardSubscriptionAccess === true, generationAccess.freeCreditAccess === true, isSeedance26, isKling45Reference);
+    deduction = await checkAndDeduct(db, user.id, creditCost, taskId, generationAccess.standardSubscriptionAccess === true, generationAccess.freeCreditAccess === true, isSeedance26, isKling45Reference, ownerFree);
     if (!deduction.ok) {
       console.error('[seedance-start] credit deduction failed:', deduction.error, 'taskId:', taskId);
 
@@ -1112,7 +1117,8 @@ return async function handler(req, res) {
         ok: false,
         error: deduction.error,
         balance: deduction.balance,
-        required: deduction.required
+        required: deduction.required,
+        ...(isKling45Reference?{creditScope:ownerFree?'owner':'paid'}:{})
       });
     }
 
@@ -1202,6 +1208,9 @@ return async function handler(req, res) {
     // after reservation/deduction, restore the exact credit pools and mark the
     // task failed in one idempotent DB transaction before returning.
     const preSendControl = await checkGenerationControl(db);
+    if(ownerFree && preSendControl.ok && !(await ownerModelCreditAccess(db,user,process.env)).enabled){
+      Object.assign(preSendControl,{ok:false,status:503,body:{ok:false,error:'owner_model_credit_disabled',message:'運営者の付与クレジット利用は停止中です。'}});
+    }
     if(characterReference.asset && preSendControl.ok && !await characterPilot.authorize(db,user)){
       Object.assign(preSendControl,{ok:false,status:503,body:{ok:false,error:'character_pilot_disabled',message:'運営者検証は停止中です。'}});
     }
@@ -1249,7 +1258,7 @@ return async function handler(req, res) {
       orStarted = true;
       const outcome = await submitSeedance26({
         db, userId:user.id, taskId, request:seedance26, creditCost,
-        creditBalance:deduction.newBalance, apiKey, env:process.env, fetchImpl:fetch
+        creditBalance:deduction.newBalance, apiKey, env:process.env, fetchImpl:fetch, ownerCredits:ownerFree
       });
       return res.status(outcome.status).json(outcome.body);
     }

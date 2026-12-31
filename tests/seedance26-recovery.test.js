@@ -78,9 +78,10 @@ const vm = require('node:vm');
 const path = require('node:path');
 const policyModule = require('../api/_lib/seedance26-start-policy');
 const coreCode = fs.readFileSync(path.join(__dirname,'../api/_lib/seedance-start.js'),'utf8');
-function mockCore({changed=false, gate=true, stopped=false, confirmed=180, providerOk=false, input=text, active=true, debitResult=null, rpcOverride=null, recoveryReady=true, secretReady=true, providerFixture=null}={}) {
+function mockCore({changed=false, gate=true, stopped=false, confirmed=180, providerOk=false, input=text, active=true, debitResult=null, rpcOverride=null, recoveryReady=true, secretReady=true, providerFixture=null,ownerCreditFixture=false}={}) {
  const observed=[];
  const env={VERCEL_ENV:'preview',SEEDANCE26_PREVIEW_QUOTE:'true',SEEDANCE26_PREVIEW_GENERATION:gate?'true':'false',SEEDANCE26_PREVIEW_QUOTE_USER_ID:'owner',WAVESPEED_API_KEY:'mock',SEEDANCE26_QUOTE_FX_SEN:'18000',SEEDANCE26_QUOTE_NET_CREDIT_MILLI_YEN:'2500',SEEDANCE26_QUOTE_RESERVE_BPS:'12000',SEEDANCE26_QUOTE_MAX_CREDITS:'500'};
+ if(ownerCreditFixture){env.VERCEL_ENV='production';env.VERCEL_GIT_COMMIT_REF='main';env.SEEDANCE26_GENERATION_ENABLED='true';}
  env.SUPABASE_URL='https://test.supabase.co';
  env.SEEDANCE26_RECOVERY_ENABLED=recoveryReady?'true':'false';env.SEEDANCE26_WEBHOOK_SECRET='whsec_fixture_only';env.VERCEL_URL='fixture.vercel.app';
  const fingerprint=policyModule.prepareSeedance26Start(input,{userId:'owner',env}).fingerprint;
@@ -100,8 +101,10 @@ function mockCore({changed=false, gate=true, stopped=false, confirmed=180, provi
     case 'seedance26_reserve_request':return {data:{task_id:'task'}};
     case 'deduct_generation_credits_atomic':throw new Error('Legacy debit is unsafe for Seedance 2.6');
     case 'deduct_seedance26_paid_generation_credits_atomic':return debitResult||{data:{ok:true,deducted:180,from_purchased:180}};
+    case 'deduct_owner_model_credits_atomic':return {data:{ok:true,deducted:180,from_free:180}};
     case 'refund_generation_task_atomic':return {data:{ok:true,code:'refunded'}};
     case 'seedance26_claim_submit':return {data:{ok:true,code:'claimed'}};
+    case 'seedance26_claim_owner_submit':return {data:{ok:true,code:'claimed'}};
     case 'seedance26_link_submit':return {data:{ok:true,code:'linked'}};
     case 'seedance26_refund_unlinked':return {data:{ok:true,code:'refunded'}};
     default:throw new Error('unexpected RPC '+name);
@@ -111,6 +114,8 @@ function mockCore({changed=false, gate=true, stopped=false, confirmed=180, provi
  let controlChecks=0;
  const auth=async()=>({ok:true,user:{id:'owner'},supabase:db});
  const deps={
+  './seedream-character-pilot':{verifyVideoAsset:async()=>({ok:true,asset:null})},
+  './owner-model-credit-access':{ownerModelCreditAccess:async()=>({enabled:ownerCreditFixture,freeCredits:ownerCreditFixture?3628:0,eligibleCredits:ownerCreditFixture?3628:0})},
   './seedance26-submit-adapter':require('../api/_lib/seedance26-submit-adapter'),
   './seedance26-webhook-secret':{...require('../api/_lib/seedance26-webhook-secret'),resolveWebhookSecret:async()=>secretReady?'whsec_fixture_only':null},
   './seedance26-start-policy':{...policyModule,resolveSeedance26StartPrice:(req,body,env)=>policyModule.resolveSeedance26StartPrice(req,body,env,async(input)=>{
@@ -314,4 +319,16 @@ test('actual start handler fails closed before reserve or paid debit when webhoo
  const h=mockCore({secretReady:false});await h.run();
  assert.equal(h.result.status,503);assert.equal(h.result.body.error,'seedance26_unavailable');
  assert.deepEqual(h.observed.map(x=>x[0]),['quote']);
+});
+
+test('owner 2.6 receives dedicated grant debit and once-only owner claim, preserves provider and refund behavior',async()=>{
+ const h=mockCore({ownerCreditFixture:true,providerOk:false});await h.run();
+ assert.equal(h.result.status,502,JSON.stringify(h.result.body));assert.equal(h.result.body.refunded,true);
+ const names=h.observed.map(x=>x[0]);
+ assert.equal(names.filter(x=>x==='deduct_owner_model_credits_atomic').length,1);
+ assert.equal(names.filter(x=>x==='seedance26_claim_owner_submit').length,1);
+ assert.equal(names.filter(x=>x==='seedance26_claim_submit').length,0);
+ assert.ok(names.indexOf('deduct_owner_model_credits_atomic')<names.indexOf('seedance26_claim_owner_submit'));
+ assert.ok(names.indexOf('seedance26_claim_owner_submit')<names.indexOf('send'));
+ assert.equal(names.filter(x=>x==='seedance26_refund_unlinked').length,1);
 });

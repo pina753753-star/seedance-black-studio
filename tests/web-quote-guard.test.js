@@ -40,6 +40,7 @@ async function runStart(bodyOverrides = {}, { balance = 5000, hooks = {} } = {})
     async rpc(name, args) {
       rpcCalls.push({ name, args }); events.push(name);
       if (name === 'reserve_generation_task') return { data: { task_id: 'task-1' }, error: null };
+      if (name === 'deduct_owner_model_credits_atomic') return {data:{ok:true,deducted:args.p_credit_cost,new_balance:1,from_free:args.p_credit_cost},error:null};
       if (name === 'deduct_kling45_reference_paid_credits_atomic') return { data: { ok: true, deducted: args.p_credit_cost, new_balance: 1, from_subscription: args.p_credit_cost, from_free: 0 }, error: null };
       if (name === 'deduct_generation_credits_atomic') return { data: { ok: true, deducted: args.p_credit_cost, new_balance: 1, from_free: args.p_credit_cost }, error: null };
       if (name === 'refund_generation_task_atomic') return { data: { ok: true, code: 'refunded' }, error: null };
@@ -53,6 +54,7 @@ async function runStart(bodyOverrides = {}, { balance = 5000, hooks = {} } = {})
   const stubs = {
     '@supabase/supabase-js': { createClient() { throw new Error('Unexpected live client'); } },
     './confirmed-auth.js': { requireConfirmedAuth: async () => ({ ok: true, user: { id: USER, email: 'user@example.test' }, supabase: db }) },
+    './owner-model-credit-access': {ownerModelCreditAccess:async()=>hooks.ownerModelAccess||{enabled:false,freeCredits:0,eligibleCredits:0}},
     './seedream-character-pilot': { ...realCharacter, verifyVideoAsset:(db,user,body)=>realCharacter.verifyVideoAsset(db,user,body,hooks.characterPilot?.env||{}),authorize:(db,user)=>realCharacter.authorize(db,user,hooks.characterPilot?.env||{}) },
     './openai-moderation.js': { moderateGeneratedCharacterImage:async(image)=>{events.push('character-image-moderation');calls.characterImage=image;return hooks.characterPilot?.imageSafety||{ok:true,flagged:false,checkedImageCount:1}}, moderateContent: async (prompt, images) => { events.push('moderation'); calls.moderation.push({ prompt, images }); return { ok: true, categories: [] }; } },
     './moderation-decision.js': { resolveModerationDecision: async () => hooks.moderationDecision || ({ ok: true, allow: true }) },
@@ -912,4 +914,17 @@ test('owner pilot exact provider original is moderated and uses existing video r
  assert.equal(stopped.res.code,422);assert.equal(stopped.rpcCalls.length,0);assert.equal(stopped.providerCalls.length,0);
  const wrong=await runStart(data,{hooks:{characterPilot:{env,row:{...row,sha256:'bad'}}}});
  assert.equal(wrong.res.code,400);assert.equal(wrong.rpcCalls.length,0);assert.equal(wrong.providerCalls.length,0);
+});
+
+
+test('owner-only Kling 4.5 reference may spend grant pool, keeps exact price, safety and refund',async()=>{
+ const r=await runK45ref({}, {ownerModelAccess:{enabled:true,freeCredits:3628,eligibleCredits:3628}});
+ assert.equal(r.res.code,202,JSON.stringify(r.res.body));
+ assert.equal(r.rpcCalls.filter(c=>c.name==='deduct_owner_model_credits_atomic').length,1);
+ assert.equal(r.rpcCalls.filter(c=>c.name==='deduct_kling45_reference_paid_credits_atomic').length,0);
+ assert.ok(r.calls.updates.some(x=>x.value?.settings?.owner_model_credit_access===true&&x.value.settings.free_credit_access===true));
+ assert.ok(r.events.indexOf('moderation')<r.events.indexOf('deduct_owner_model_credits_atomic'));
+ const failed=await runK45ref({}, {ownerModelAccess:{enabled:true,freeCredits:3628,eligibleCredits:3628},providerReject:true});
+ assert.equal(failed.res.body.refunded,true);
+ assert.equal(failed.rpcCalls.filter(c=>c.name==='refund_generation_task_atomic').length,1);
 });

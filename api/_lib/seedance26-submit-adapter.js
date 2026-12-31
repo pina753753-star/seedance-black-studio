@@ -16,11 +16,11 @@ const refunded=(taskId,creditCost)=>({status:502,body:{ok:false,taskId,error:'se
 async function rpc(db,name,args) {
   try{const r=await db.rpc(name,args);return r&&!r.error?r.data:null;}catch(_){return null;}
 }
-async function submitSeedance26({db,userId,taskId,request,creditCost,creditBalance,apiKey,env,fetchImpl=fetch}) {
+async function submitSeedance26({db,userId,taskId,request,creditCost,creditBalance,apiKey,env,fetchImpl=fetch,ownerCredits=false}) {
   const origin=callbackOrigin(env);
   if(!origin) return pending(taskId); // caller gates before debit; defensive
   const {record,token}=newAttempt({taskId,userId,endpoint:request.endpoint,input:request.payload,quotedCredits:creditCost,quoteFingerprint:request.fingerprint});
-  const claim=await rpc(db,'seedance26_claim_submit',{p_task_id:taskId,p_user_id:userId,p_endpoint:record.endpoint,p_input_hash:record.inputHash,p_quote_hash:record.quoteFingerprint,p_callback_hash:record.callbackTokenHash,p_credits:creditCost});
+  const claim=await rpc(db,ownerCredits===true?'seedance26_claim_owner_submit':'seedance26_claim_submit',{p_task_id:taskId,p_user_id:userId,p_endpoint:record.endpoint,p_input_hash:record.inputHash,p_quote_hash:record.quoteFingerprint,p_callback_hash:record.callbackTokenHash,p_credits:creditCost});
   // Lost/duplicate claim must never send. If claim did not commit, ordinary
   // OpenRouter orphan handling can safely refund the never-sent task.
   if(claim?.ok!==true||claim.code!=='claimed')return pending(taskId);
