@@ -174,7 +174,7 @@ async function runSingleModerationRequest(batch, apiKey, timeoutMs) {
 // Only retry an unavailable transmission; NEVER retry a policy decision to seek a different result.
 function isTransientModerationFailure(result){
   return result?.ok===false&&(['timeout','network_error'].includes(result.errorCode)||
-    (result.errorCode==='openai_http_error'&&(result.httpStatus===429||result.httpStatus>=500&&result.httpStatus<600)));
+    (result.errorCode==='openai_http_error'&&((result.httpStatus===429&&!['insufficient_quota','billing_hard_limit_reached'].includes(result.errorDetail?.code))||result.httpStatus>=500&&result.httpStatus<600)));
 }
 async function runBatchesWithConcurrencyLimit(batches, apiKey, timeoutMs, limit, retryTransient=false) {
   const results = new Array(batches.length);
@@ -185,9 +185,11 @@ async function runBatchesWithConcurrencyLimit(batches, apiKey, timeoutMs, limit,
       const currentIndex = nextIndex;
       nextIndex += 1;
       const first=await runSingleModerationRequest(batches[currentIndex],apiKey,timeoutMs);
-      results[currentIndex]=retryTransient&&isTransientModerationFailure(first)
-        ? await runSingleModerationRequest(batches[currentIndex],apiKey,timeoutMs)
-        : first;
+      if(retryTransient&&isTransientModerationFailure(first)){
+        // Give the upstream a short recovery interval before exactly one retry of identical input.
+        await new Promise(resolve=>setTimeout(resolve,500));
+        results[currentIndex]=await runSingleModerationRequest(batches[currentIndex],apiKey,timeoutMs);
+      }else results[currentIndex]=first;
     }
   }
 

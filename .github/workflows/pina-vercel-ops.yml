@@ -82,3 +82,76 @@ jobs:
             process.exit(1);
           }
           NODE
+      - name: Count video safety-check transport failures (read-only, no raw messages)
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          out=$(mktemp)
+          trap 'rm -f "$out"' EXIT
+          if ! vercel logs runtime --project "$VERCEL_PROJECT_ID" --scope pina-s-projects --environment production --query 'content safety decision unavailable' --since 45m --limit 100 --json --non-interactive >"$out" 2>/dev/null; then
+            echo 'Safety-check diagnostic query failed (raw response withheld).'
+            exit 1
+          fi
+          node - "$out" <<'NODE'
+          const fs = require('node:fs');
+          try {
+            const rows = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').map(JSON.parse);
+            const summary = rows.at(-1);
+            if (summary?.type !== 'summary' || !Number.isSafeInteger(summary.recordsReturned)) throw Error();
+            const records = rows.slice(0, -1);
+            if (records.length !== summary.recordsReturned || records.some(row=>row?.type!=='log'||!row.data)) throw Error();
+            const categories = ['moderation_unavailable','secondary_classifier_unavailable','secondary_classifier_inconsistent','openai_http_error','network_error','timeout','invalid_json','invalid_response','missing_api_key'];
+            const counts = Object.fromEntries(categories.map(key=>[key,0]));
+            for (const row of records) {
+              const value=JSON.stringify(row.data);
+              for (const category of categories) if(value.includes(category)) counts[category]++;
+            }
+            const result = ['Safety-check diagnostic counts only (may include overlapping categories).', 'Returned records: '+records.length, ...categories.map(key=>key+': '+counts[key])];
+            if(summary.pagination?.hasMore)result.push('More pages exist; partial counts.');
+            if(!Array.isArray(summary.excludedIntervals)||summary.excludedIntervals.length)result.push('Coverage incomplete or unconfirmed.');
+            if(!records.length)result.push('No returned records; not proof of no errors.');
+            console.log(result.join('\n'));
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,result.join('\n\n')+'\n');
+          } catch {
+            console.error('Unknown log response format; raw response withheld.');
+            process.exit(1);
+          }
+          NODE
+      - name: Count upstream safety API HTTP status and known error codes
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          out=$(mktemp)
+          trap 'rm -f "$out"' EXIT
+          if ! vercel logs runtime --project "$VERCEL_PROJECT_ID" --scope pina-s-projects --environment production --query 'openai-moderation] HTTP error' --since 45m --limit 100 --json --non-interactive >"$out" 2>/dev/null; then
+            echo 'Upstream diagnostic query failed (raw response withheld).'
+            exit 1
+          fi
+          node - "$out" <<'NODE'
+          const fs = require('node:fs');
+          try {
+            const rows=fs.readFileSync(process.argv[2],'utf8').trim().split('\n').map(line=>JSON.parse(line));
+            const summary=rows.at(-1), records=rows.slice(0,-1);
+            if(summary?.type!=='summary'||!Number.isSafeInteger(summary.recordsReturned)||records.length!==summary.recordsReturned||records.some(row=>row?.type!=='log'||!row.data))throw Error();
+            const statuses=[400,401,403,404,408,413,422,429,500,502,503,504];
+            const known=['invalid_image','invalid_image_format','image_fetch_failed','invalid_image_url','invalid_request_error','rate_limit_exceeded','insufficient_quota','billing_hard_limit_reached','invalid_api_key','server_error','image_parse_error'];
+            const counts=Object.fromEntries([...statuses.map(s=>'HTTP_'+s),...known].map(k=>[k,0]));
+            for(const row of records){
+              const value=JSON.stringify(row.data);
+              for(const status of statuses)if(new RegExp('httpStatus[^0-9]{0,12}'+status+'(?![0-9])').test(value))counts['HTTP_'+status]++;
+              for(const code of known)if(value.includes(code))counts[code]++;
+            }
+            const result=['Upstream moderation HTTP diagnostics (counts only).','Returned records: '+records.length,...Object.entries(counts).map(([key,n])=>key+': '+n)];
+            if(summary.pagination?.hasMore||!Array.isArray(summary.excludedIntervals)||summary.excludedIntervals.length)result.push('Coverage incomplete or unconfirmed.');
+            if(!records.length)result.push('No returned records; not proof of no errors.');
+            console.log(result.join('\n'));
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,result.join('\n\n')+'\n');
+          } catch {
+            console.error('Unknown diagnostic response format; raw response withheld.');
+            process.exit(1);
+          }
+          NODE

@@ -842,7 +842,7 @@ return async function handler(req, res) {
     // Authentication has already succeeded above. Fail closed before any task,
     // credit, or OpenRouter work if moderation blocks or cannot complete.
     const moderation = await moderateContent(prompt, isKling45Reference ? kling45RefPayload.images : isKling40Reference ? kling40Images : seedance26 ?
-      [seedance26.payload.image,seedance26.payload.last_image,...(seedance26.payload.reference_images || [])].filter(Boolean) : collectModerationImageUrls(body), isSeedance26 ? {retryTransient:true} : undefined);
+      [seedance26.payload.image,seedance26.payload.last_image,...(seedance26.payload.reference_images || [])].filter(Boolean) : collectModerationImageUrls(body), {retryTransient:true});
     // The pilot does not use the secondary fictional-action path with incomplete reference context.
     const moderationDecision = characterReference.asset && moderation?.flagged === true
       ? {ok:true,allow:false,reason:'character_pilot_prompt_flagged'}

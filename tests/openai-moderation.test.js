@@ -333,3 +333,10 @@ test('2.6 repeated outage or definitive rejection stays fail closed; no policy r
  count=0;global.fetch=async()=>{count++;return{ok:false,status:400,headers:{get:()=>null},text:async()=>JSON.stringify({error:{code:'invalid_input'}})}};
  result=await moderateContent('fixture',[],{retryTransient:true});assert.equal(result.ok,false);assert.equal(count,1);
 });
+
+test('hard quota 429 is not retried even with transient recovery enabled', async t=>{
+ const savedFetch=global.fetch,savedKey=process.env.OPENAI_API_KEY;process.env.OPENAI_API_KEY='fixture';
+ t.after(()=>{global.fetch=savedFetch;if(savedKey===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=savedKey;});
+ let count=0;global.fetch=async()=>{count++;return{ok:false,status:429,headers:{get:()=>null},text:async()=>JSON.stringify({error:{code:'insufficient_quota'}})}};
+ const result=await moderateContent('fixture',[],{retryTransient:true});assert.equal(result.ok,false);assert.equal(count,1);
+});
