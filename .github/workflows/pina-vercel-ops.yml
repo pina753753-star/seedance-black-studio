@@ -139,11 +139,28 @@ jobs:
             if(summary?.type!=='summary'||!Number.isSafeInteger(summary.recordsReturned)||records.length!==summary.recordsReturned||records.some(row=>row?.type!=='log'||!row.data))throw Error();
             const statuses=[400,401,403,404,408,413,422,429,500,502,503,504];
             const known=['invalid_image','invalid_image_format','image_fetch_failed','invalid_image_url','invalid_request_error','rate_limit_exceeded','insufficient_quota','billing_hard_limit_reached','invalid_api_key','server_error','image_parse_error'];
-            const counts=Object.fromEntries([...statuses.map(s=>'HTTP_'+s),...known].map(k=>[k,0]));
+            // Fixed labels only. Never print a raw error message, URL, prompt, request ID or arbitrary extracted value.
+            const phrases={
+              download_timeout:/download.{0,45}(?:timed? out|timeout|deadline)|(?:timed? out|timeout).{0,45}download/i,
+              download_failure:/(?:failed|unable|could not|error|cannot).{0,35}(?:download|fetch|retrieve|load).{0,55}(?:image|url)|(?:image|url).{0,35}(?:download|fetch|retriev).{0,35}(?:failed|error)/i,
+              image_decode_failure:/(?:invalid|corrupt|malformed|failed to decode|could not decode|unable to decode|cannot decode|unable to process|could not process).{0,35}(?:image|jpeg|png|webp)|(?:image|jpeg|png|webp).{0,35}(?:decode|parse|format).{0,35}(?:failed|invalid|error)/i,
+              image_unsupported_format:/(?:unsupported|not supported|only supports|not a supported).{0,55}(?:image|format|mime|png|jpeg|webp)|(?:image|format|mime).{0,45}(?:unsupported|not supported)/i,
+              image_too_large:/(?:image|file).{0,55}(?:too large|size limit|maximum size|exceeds|too many pixels|dimensions)|(?:size limit|too large|exceeds|dimensions).{0,55}(?:image|file)/i,
+              invalid_image_url:/(?:invalid|malformed|unsupported|inaccessible|unreachable).{0,30}(?:image[_ ]?url|url)|(?:image[_ ]?url|url).{0,30}(?:invalid|not accessible|unreachable)/i,
+              input_schema_error:/(?:invalid|unsupported|missing|required|expected).{0,45}(?:parameter|input type|input format|content type|field|json|schema|argument)/i,
+              model_not_available:/(?:model).{0,45}(?:not found|not available|not supported|does not support)/i,
+              input_too_long:/(?:input|prompt|text|token).{0,45}(?:too long|maximum length|context length|token limit)/i,
+              image_content_rejected:/(?:content policy|safety policy|not allowed|policy violation|inappropriate content)/i,
+              upstream_internal:/(?:server error|internal error|something went wrong|try again later)/i
+            };
+            const counts=Object.fromEntries([...statuses.map(s=>'HTTP_'+s),...known,...Object.keys(phrases).map(key=>'reason_'+key),'unclassified_text'].map(k=>[k,0]));
             for(const row of records){
               const value=JSON.stringify(row.data);
               for(const status of statuses)if(new RegExp('httpStatus[^0-9]{0,12}'+status+'(?![0-9])').test(value))counts['HTTP_'+status]++;
               for(const code of known)if(value.includes(code))counts[code]++;
+              let matched=false;
+              for(const [label,pattern] of Object.entries(phrases))if(pattern.test(value)){counts['reason_'+label]++;matched=true;}
+              if(!matched)counts.unclassified_text++;
             }
             const result=['Upstream moderation HTTP diagnostics (counts only).','Returned records: '+records.length,...Object.entries(counts).map(([key,n])=>key+': '+n)];
             if(summary.pagination?.hasMore||!Array.isArray(summary.excludedIntervals)||summary.excludedIntervals.length)result.push('Coverage incomplete or unconfirmed.');
