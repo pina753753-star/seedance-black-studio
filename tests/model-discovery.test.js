@@ -33,3 +33,13 @@ test('starter login return never supersedes authorized MCP return and keeps conf
  assert.match(html,/if\(!confirmedUser\)return;/);
  assert.match(html,/emailRedirectTo:'https:\/\/www\.pinastudio\.jp\/profile\.html'/);
 });
+
+test('generator has one native model selector inside settings after input, without promotional UI',()=>{
+ const gen=fs.readFileSync('generate-prod.html','utf8');
+ assert.equal((gen.match(/id="model"/g)||[]).length,1);
+ const start=gen.indexOf('id="mainCard"'),settings=gen.indexOf('<details class="settings">'),select=gen.indexOf('id="model"'),prompt=gen.indexOf('id="prompt"');
+ assert.ok(start<prompt&&prompt<settings&&settings<select&&select<gen.indexOf('</details>',settings));
+ assert.match(gen,/<div class="field" data-pina-model-generator><label for="model">モデル<\/label><select id="model">/);
+ assert.doesNotMatch(gen,/data-discovery-gen-spotlight|data-discovery-gen-list|class="pina-discovery-generator"/);
+ assert.match(fs.readFileSync('index.html','utf8'),/data-pina-model-home/);
+});
