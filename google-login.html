@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Googleログイン | Pina Studio</title>
+<link rel="icon" href="/assets/brand/pina-icon-v2-favicon.png">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#050506;color:#fff;font:16px/1.7 system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:20px}
+main{width:min(100%,460px);padding:28px;border:1px solid #363639;border-radius:24px;background:#121214}h1{font-size:24px;margin:0 0 14px}p{color:#ccc;margin:0 0 20px}a{color:#fff;text-underline-offset:4px}
+</style>
+</head>
+<body>
+<main><h1>Googleログイン</h1><p id="status" role="status" aria-live="polite">認証を確認しています…</p><a id="back" href="/login.html">ログイン画面へ戻る</a></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="/auth-config.js?v=google1"></script>
+<script src="/auth-guard.js?v=2"></script>
+<script src="/mcp-return.js"></script>
+<script src="/model-discovery.js?v=2"></script>
+<script src="/google-login.js?v=1"></script>
+<script>
+  (function(){
+    const status=document.getElementById('status');
+    const back=document.getElementById('back');
+    try{
+      window.PinaGoogleLogin.run({
+        cfg:window.FLOWVID_AUTH,loc:location,history,storage:sessionStorage,
+        mcp:window.PinaMcpReturn,fetcher:fetch.bind(window),
+        createClient:(...args)=>window.supabase.createClient(...args),
+        verify:client=>window.FlowVidAuthGuard.verify(client),
+        starter:()=>window.PinaModelDiscovery?.starterDestination(),
+        status:text=>{status.textContent=text;},
+        back:path=>{back.href=path;}
+      });
+    }catch(_){status.textContent='Googleログインを開始できませんでした。ログイン画面へ戻ってください。';}
+  })();
+</script>
+</body>
+</html>
