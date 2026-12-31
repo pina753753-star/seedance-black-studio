@@ -39,7 +39,6 @@ function mount(win){const document=win.document;let config=null;let generator=nu
   note.textContent=config?(fresh.length?'¹4K・1080pは対象サブスク限定。2.6シリーズは無料クレジット対象外。²Kling 4.0の対応モードは生成画面で確認。':'モデルごとの画質・利用条件は生成画面でご確認ください。'):'モデルの最新公開状況を確認中。その他の利用条件は生成画面をご確認ください。';
  }
  function activeMode(){return win.flowvidGenerationMode||document.querySelector('.tabs button.on')?.dataset.mode||'text_to_video';}
- function updateButtons(){if(!generator)return;const select=document.getElementById('model'),mode=activeMode();for(const b of generator.querySelectorAll('[data-featured-key]')){const m=modelByKey(b.dataset.featuredKey),id=modelIdForMode(m,mode,config);b.disabled=!id||!select||!Array.from(select.options).some(o=>o.value===id&&!o.disabled);b.setAttribute('aria-pressed',id&&select?.value===id?'true':'false');}}
  function setModel(key,starter=false){const model=modelByKey(key),mode=activeMode(),select=document.getElementById('model'),id=modelIdForMode(model,mode,config);if(!generator||!id||!select||!Array.from(select.options).some(o=>o.value===id&&!o.disabled))return false;
   const card=document.getElementById('mainCard');if(card&&win.getComputedStyle(card).display==='none')return false;
   if(starter&&mode!=='text_to_video')return false;
@@ -52,13 +51,12 @@ function mount(win){const document=win.document;let config=null;let generator=nu
     if(control.value!==value){control.value=value;control.dispatchEvent(new win.Event('change',{bubbles:true}));}
    }
   }
-  const details=select.closest('details');if(details)details.open=true;const status=generator.querySelector('[data-discovery-gen-status]');status.textContent=model.name+'を選択しました。入力と消費クレジットを確認して作成してください。';clearIntent(win);updateButtons();return true;
+  const details=select.closest('details');if(details&&!starter)details.open=true;clearIntent(win);return true;
  }
- function buildGenerator(){if(!generator)return;const list=generator.querySelector('[data-discovery-gen-list]'),spot=generator.querySelector('[data-discovery-gen-spotlight]'),live=liveCatalog(config),primary=live.find(m=>m.fresh);list.replaceChildren();spot.replaceChildren();if(primary){const banner=el('button','pina-discovery-gen-banner '+(primary.key==='seedance26'?'has-art':''));banner.type='button';banner.dataset.featuredKey=primary.key;const copy=el('span','pina-discovery-gen-copy');copy.append(el('span','gen-badge','注目モデル'),el('strong','',primary.name),el('small','',primary.spec));banner.append(copy,el('span','pina-discovery-gen-action','選択 →'));banner.addEventListener('click',()=>{clearIntent(win);setModel(primary.key)});spot.append(banner);}for(const m of live){const btn=el('button','pina-discovery-chip'+(m.fresh?' is-featured':''));btn.type='button';btn.dataset.featuredKey=m.key;btn.textContent=m.name;btn.addEventListener('click',()=>{clearIntent(win);setModel(m.key);});list.append(btn);}updateButtons();}
- function bindGenerator(){generator=document.querySelector('[data-pina-model-generator]');if(!generator)return;captureUrlIntent(win);buildGenerator();document.getElementById('model')?.addEventListener('change',updateButtons);document.querySelector('.tabs')?.addEventListener('click',()=>queueMicrotask(updateButtons));}
- function setAvailability(next){config=next;buildHome();buildGenerator();}
+ function bindGenerator(){generator=document.querySelector('[data-pina-model-generator]');if(!generator)return;captureUrlIntent(win);const select=document.getElementById('model');select?.addEventListener('change',event=>{if(event.isTrusted)clearIntent(win);});document.querySelector('.tabs')?.addEventListener('click',event=>{if(event.isTrusted&&event.target.closest('button[data-mode]'))clearIntent(win);});}
+ function setAvailability(next){config=next;buildHome();}
  async function homeStart(){home=document.querySelector('[data-pina-model-home]');if(!home)return;document.querySelector('[data-pina-starter]')?.addEventListener('click',()=>storeIntent(win,STARTER_KEY,true));buildHome();try{const res=await win.fetch('/api/seedance-start',{cache:'no-store'});if(res.ok){setAvailability(await res.json());return;}}catch(_){}home.querySelector('[data-discovery-status]').textContent='最新モデルの公開状況を取得できませんでした。モデル選択画面でご確認ください。';}
- homeStart();return{bindGenerator,setAvailability,hasPendingIntent:()=>Boolean(pendingIntent(win)),applyPendingIntent:()=>{const key=pendingIntent(win);return key?setModel(key,pendingStarter(win)):false;},starterDestination:()=>starterDestination(win),updateButtons};
+ homeStart();return{bindGenerator,setAvailability,hasPendingIntent:()=>Boolean(pendingIntent(win)),applyPendingIntent:()=>{const key=pendingIntent(win);return key?setModel(key,pendingStarter(win)):false;},starterDestination:()=>starterDestination(win)};
 }
 if(typeof module!=='undefined'&&module.exports)module.exports={catalog,liveCatalog,modelIdForMode,launchUrl,validRates,mount,storeIntent,pendingIntent,captureUrlIntent,pendingStarter,starterDestination};else root.PinaModelDiscovery=mount(root);
 })(typeof window!=='undefined'?window:globalThis);
