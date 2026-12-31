@@ -310,3 +310,26 @@ test('Moderation応答不正時は安全側のエラー', async (t) => {
   assert.equal(result.flagged, false);
   assert.equal(result.errorCode, 'invalid_response');
 });
+
+test('2.6 retry only transient unavailable request; successful or flagged batch is never retried', async t=>{
+ const savedFetch=global.fetch,savedKey=process.env.OPENAI_API_KEY;process.env.OPENAI_API_KEY='fixture';
+ t.after(()=>{global.fetch=savedFetch;if(savedKey===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=savedKey;});
+ const calls=[];let imageCount=0;
+ global.fetch=async(_url,options)=>{
+  const item=JSON.parse(options.body).input[0];calls.push(item.type);
+  if(item.type==='text')return response({results:[{flagged:true,categories:{violence:true}}]});
+  if(++imageCount===1)throw Error('temporary network outage');
+  return response({results:[{flagged:false,categories:{}}]});
+ };
+ const result=await moderateContent('fixture',['https://example.com/fixture.png'],{maxConcurrentRequests:1,retryTransient:true});
+ assert.equal(result.ok,true);assert.equal(result.flagged,true);assert.deepEqual(calls,['text','image_url','image_url']);assert.equal(result.checkedImageCount,1);
+});
+
+test('2.6 repeated outage or definitive rejection stays fail closed; no policy retry', async t=>{
+ const savedFetch=global.fetch,savedKey=process.env.OPENAI_API_KEY;process.env.OPENAI_API_KEY='fixture';
+ t.after(()=>{global.fetch=savedFetch;if(savedKey===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=savedKey;});
+ let count=0;global.fetch=async()=>{count++;throw Error('network');};
+ let result=await moderateContent('fixture',[],{retryTransient:true});assert.equal(result.ok,false);assert.equal(count,2);
+ count=0;global.fetch=async()=>{count++;return{ok:false,status:400,headers:{get:()=>null},text:async()=>JSON.stringify({error:{code:'invalid_input'}})}};
+ result=await moderateContent('fixture',[],{retryTransient:true});assert.equal(result.ok,false);assert.equal(count,1);
+});
