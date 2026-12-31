@@ -3,7 +3,7 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {generateKeyPairSync,createHash} from 'node:crypto';import {mkdtempSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import http from 'node:http';
 import coreModule from '../core.js';import storeModule from '../mock-store.js';import quoteModule from '../quote-integrity.js';
 import {createBrokerInteraction} from '../broker-interaction.mjs';
-import {createBrokerStore} from '../broker-sqlite.mjs';import {createBroker,createOpaqueAuthenticator} from '../broker.mjs';
+import {createBrokerStore} from '../broker-sqlite.mjs';import {createBroker,createOpaqueAuthenticator,brokerRedirectUris} from '../broker.mjs';
 const issuer='https://broker.example.invalid',resource='https://pina.example.invalid/api/mcp',clientId='pina-test',redirectUri='https://chatgpt.example.invalid/callback',owner='dummy-user';
 async function fixture(t,{mounted=false,vercelHelpers=false,cold=false,detachSocket=false,invalidateInteraction=false}={}){
  const dir=mkdtempSync(join(tmpdir(),'pina-broker-')),key=Buffer.alloc(32,3),file=join(dir,'state.sqlite');
@@ -129,4 +129,14 @@ for(const scenario of ['deny','expired','double-click','parallel-click'])test('e
  const r=await browser(resume);assert.equal(r.status,303);const callback=new URL(r.headers.location);assert.equal(callback.origin+callback.pathname,redirectUri);
  if(scenario==='deny'){assert.equal(callback.searchParams.get('error'),'access_denied');assert.equal(callback.searchParams.has('code'),false);return;}
  assert.ok(callback.searchParams.get('code'));const again=await browser(resume);assert.equal(again.status,400);assert.equal(again.headers.location,undefined);
+});
+
+test('production pilot accepts both exact ChatGPT callbacks and does not broaden other clients',()=>{
+ const legacy='https://chatgpt.com/connector/oauth/test-only-callback',stable='https://chatgpt.com/connector_platform_oauth_redirect';
+ const p={issuer:'https://www.pinastudio.jp/mcp/oauth',resource:'https://www.pinastudio.jp/api/mcp',clientId:'pina-chatgpt-owner-pilot',redirectUri:legacy};
+ assert.deepEqual(brokerRedirectUris(p),[legacy,stable]);
+ assert.deepEqual(brokerRedirectUris({...p,redirectUri:stable}),[stable]);
+ for(const override of [{issuer:'https://preview.example.invalid/mcp/oauth'},{resource:'https://preview.example.invalid/api/mcp'},{clientId:'another-client'},{redirectUri:'https://chatgpt.com.evil.invalid/callback'}]){
+  const v={...p,...override};assert.deepEqual(brokerRedirectUris(v),[v.redirectUri]);
+ }
 });
