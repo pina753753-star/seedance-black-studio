@@ -1160,3 +1160,15 @@ Supabase本番プロジェクト(`jflpjsdjmlkmkqfahxwy`, ap-northeast-1, ACTIVE_
 - Node 356/356合格（旧2.6復旧テストのモックを最新実装に適合させ、既存正常系および新しいowner 4.5/2.6の証跡・API・UIを再検証）。隔離PGlite：OFF/別ユーザー/誤料金/未マーク拒否、4.5 225cr free控除・同一タスク再控除なし・正確返還、2.6 180cr free控除・通常paid claim拒否・owner claim一度のみ・正確返還、一般権限拒否。Chromium既存4・マイページ/残高・運営者キャラクター試行、build/diff check合格。実生成・課金・DB変更なし。明示承認後にPreview/CI・DB制御OFFのまま適用、権限確認、本番配信一致後に管理者1名だけ有効化予定。
 
 - 2026-12-31 20:13 JST: owner approved commit/push, Preview verification and owner-only production rollout. No generation or new credits authorized.
+
+### 2026-12-31 HappyWan 初期導入候補（ローカルのみ、未公開）
+- WaveSpeed公式 https://wavespeed.ai/docs/docs-api/alibaba/happywan/text-to-video / image-to-video / reference-to-video を確認。通常版のみ、480/720/1080p・2〜45秒・音声有無。初期範囲はテキスト、開始画像＋任意の終了画像、所有確認済み参考画像1〜9枚。Prime/Spicy、参照動画・音声、モーション、編集・延長は対象外。画像入力はモデル別所有者パス、既存画像の無断流用不可。プロンプト・画像順の保持、サーバー側モデレーションを経由する。
+- 通常公表レート（割引除外）$0.05/$0.10/$0.20 per second。既存の保守的なPina価格モデル（180円/USD、20%＋20円固定、2.4円/credit、5cr切り上げ）により5秒で暫定35/55/100cr。実契約価格は未照合。見積もりAPIが提供元のUSD通常価格/モデルを返し、入力ハッシュとクレジットが一致しない場合は開始しない。
+- 480p/720pは有効な有料サブスクまたは確認済み購入クレジット、1080pは有効なサブスク限定。一般利用者の無料分は不使用。PR341の正規運営者に限り既存の付与クレジット利用可（モデル公開条件、本人確認・該当admin、既存制御行及び1080pサブスク条件を維持）。既存の原子的予約、paid-only引落・署名付き請求/紐付け/返金をHappyWanの3つの正規エンドポイントに拡張。既存モデルに対する制限・返金経路を維持。
+- HAPPYWAN_GENERATION_ENABLED、HAPPYWAN_CONTRACT_VERIFIED、HAPPYWAN_COMMERCIAL_VERIFIED、HAPPYWAN_DB_READY は全て既定OFF、main本番＋署名設定のみ。本番公開前にAlibaba個別利用条件、実アカウント価格、明示承認後のDB SQL適用（docs/sql/happywan-paid-recovery-draft.sql → happywan-owner-credit-draft.sql）、Previewを確認。Previewは所有者限定HAPPYWAN_PREVIEW_QUOTEのみ、生成不可。今回は実API送信/本番DB/環境変数/コミット等なし。
+- モデル選択は既存設定欄、ホームと価格ページは稼働ゲートが有効な場合だけ表示。追加の大きな生成画面バナーなし。
+- 検証: 対象Nodeテスト181/181、独立PGliteのリクエスト/paid debit/recoveryテスト39/39、運営者SQL再検証（既存4.5/2.6およびHappyWanの引落・claim・返金・価格/権限/解像度/期限拒否）、全ネットワークをモックしたChromium 8ケース（運営者含む）、静的ビルド成功。全テスト一括は旧来の機能テスト失敗を含み未完了（別途ベースライン照合要）。実際の動画生成・商用提供可否・契約原価は未確認。
+- 運営者クレジットPR341反映済みmain 7a66fb3へ再統合。公開条件が揃った場合のみ同じ運営者認証・既存クレジット消費経路を使う。SQLは docs/sql に分離、既存MAGI候補とは別統合が必要。
+
+- 21:08 JST: らん承認済み。コミット・プッシュとPreview検証のみ、本番のマージ・DB・有効化は行わない。WaveSpeed宛のHappyWanの追加確認送信済み。Preview branch専用read-only price smokeで3モード×3解像度×3尺を検証。
+- 既存Kling長時間ポーリングの隔離VMに新モデル定数を追加（実装変更なし）、旧回帰を含め379/379成功。購入導線テスト14/15、既知のpricing.html「動画編集」失敗のみ。

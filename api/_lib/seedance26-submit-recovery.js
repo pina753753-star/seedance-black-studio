@@ -1,7 +1,8 @@
 'use strict';
 const { createHash, createHmac, randomBytes, timingSafeEqual }=require('node:crypto');
 const {SEEDANCE_26_MODEL,SEEDANCE_26_FLASH_MODEL}=require('./seedance26');
-const ENDPOINTS=new Set([SEEDANCE_26_MODEL,SEEDANCE_26_FLASH_MODEL].flatMap(model=>['text-to-video','image-to-video','reference-to-video'].map(m=>model+'/'+m)));
+const {MODEL:HAPPYWAN_MODEL}=require('./happywan-candidate');
+const ENDPOINTS=new Set([SEEDANCE_26_MODEL,SEEDANCE_26_FLASH_MODEL,HAPPYWAN_MODEL].flatMap(model=>['text-to-video','image-to-video','reference-to-video'].map(m=>model+'/'+m)));
 const CUSTOMER_RESOLUTION_MS=2*60*60*1000; // existing local orphan window; atomic refund still required
 const RESULT_BASE='https://api.wavespeed.ai/api/v3/predictions/';
 const validId=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(id);

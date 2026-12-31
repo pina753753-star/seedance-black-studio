@@ -29,6 +29,7 @@ before(async()=>{
  await db.exec(fs.readFileSync('existing-reserve.sql','utf8'));
  await db.exec(fs.readFileSync('../../supabase/migrations/20261219234500_seedance26_paid_only_generation.sql','utf8'));
  await db.exec(fs.readFileSync('../../supabase/migrations/20261226080000_seedance26_request_recovery.sql','utf8'));
+ await db.exec(fs.readFileSync('../../docs/sql/happywan-paid-recovery-draft.sql','utf8'));
 });
 after(async()=>db.close());
 const one=async(sql,params=[])=>(await db.query(sql,params)).rows[0];
@@ -412,4 +413,42 @@ test('provider-secret callback: no secret fetch for wrong attempt; signed exact 
  assert.equal((await task(f)).api_task_id,null);
  assert.equal((await call(f,t,event,opts)).status,204);assert.equal((await call(f,t,event,opts)).status,204);
  assert.equal((await task(f)).api_task_id,event.id);
+});
+test('HappyWan subscriber debit uses paid pools, never free; claim/link/refund strict and replay-safe',async()=>{
+ const model='alibaba/happywan',e=model+'/image-to-video';
+ const f=await fixture({model,resolution:'1080p',mode:'image_to_video',sub:100,purchase:100,free:500});
+ await db.query('update generation_tasks set duration_seconds=5 where id=$1',[f.task]);
+ const before=await balance(f);
+ assert.equal((await debit(f)).code,'deducted');assert.equal((await debit(f)).code,'already_deducted');
+ assert.equal((await balance(f)).free_credits,500);
+ assert.equal((await claim(f,{e:ep})).code,'claim_mismatch');assert.equal((await claim(f,{e})).code,'claimed');assert.equal((await claim(f,{e})).code,'already_claimed');
+ assert.equal((await refund(f,true)).code,'refunded');assert.equal((await refund(f,true)).code,'already_refunded');assert.deepEqual(await balance(f),before);
+ assert.equal((await link(f,'pred-'+randomUUID(),{e})).code,'audit_only');assert.equal((await task(f)).status,'failed');
+});
+test('HappyWan requires supported resolution and duration, subscription for 1080p, and no free-only debit',async()=>{
+ for(const opts of [{resolution:'4k',sub:300},{resolution:'1080p',plan:'free',purchase:300},{resolution:'1080p',free:500},{resolution:'1080p',sub:300,subDays:-1,purchase:300}]){
+  const f=await fixture({model:'alibaba/happywan',...opts});await db.query('update generation_tasks set duration_seconds=5 where id=$1',[f.task]);
+  assert.equal((await debit(f)).ok,false);assert.equal((await rows(f)).length,0);
+ }
+ for(const duration of [1,46,null]){
+  const f=await fixture({model:'alibaba/happywan',resolution:'1080p',sub:300});await db.query('update generation_tasks set duration_seconds=$2 where id=$1',[f.task,duration]);assert.equal((await debit(f)).code,'task_not_chargeable');
+ }
+});
+test('HappyWan reserve stores correct model and resolution, denies invalid modes, checks owner request',async()=>{
+ const u=await account(),r=randomUUID(),model='alibaba/happywan';
+ const reserveMagi=(res='1080p',mode='reference_to_video',dur=5)=>
+  one('select public.seedance26_reserve_request($1,$2,$3,$4,$5,$6,$7,$8,$9) r',[u,r,mode,'猫',res,dur,'9:16',55,model]).then(x=>x.r);
+ assert.equal((await reserveMagi('4k')).rejection_reason,'invalid_model_options');
+ assert.equal((await reserveMagi('1080p','video_edit')).rejection_reason,'invalid_model_options');
+ const t=(await reserveMagi()).task_id;assert.ok(t);assert.equal((await one('select model from generation_tasks where id=$1',[t])).model,model);
+ assert.deepEqual(await state(u,r),{state:'pending',taskId:t});assert.equal((await reserveMagi()).rejection_reason,'request_replayed');
+ assert.deepEqual(await state(randomUUID(),r),{state:'unknown'});
+});
+test('HappyWan 480p and 720p permit verified purchase credits without subscription and no free debit',async()=>{
+ for(const resolution of ['480p','720p']){
+  const f=await fixture({model:'alibaba/happywan',resolution,plan:'free',purchase:300,free:999});
+  await db.query('update generation_tasks set duration_seconds=45 where id=$1',[f.task]);
+  assert.equal((await debit(f)).code,'deducted');
+  assert.deepEqual(await balance(f),{free_credits:999,subscription_credits:0,purchased_credits:120});
+ }
 });
