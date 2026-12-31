@@ -11,3 +11,25 @@ test('homepage direct links select explicit supported model and mode only',()=>{
 test('featured intent contains only allowlisted model; private query ignored',()=>{const storage=new Map();let newUrl;const win={location:{href:'https://pinastudio.jp/generate-prod.html?mode=text_to_video&featured=seedance26'},history:{replaceState:(a,b,url)=>{newUrl=url}},sessionStorage:{setItem:(k,v)=>storage.set(k,v),getItem:k=>storage.get(k)}};captureUrlIntent(win);assert.equal(pendingIntent(win),'seedance26');assert.equal(newUrl.searchParams.get('featured'),null);assert.equal(newUrl.searchParams.get('mode'),'text_to_video');storeIntent(win,'javascript:alert(1)');assert.equal(pendingIntent(win),'seedance26');win.location.href='https://pinastudio.jp/generate-prod.html?featured=unknown';captureUrlIntent(win);assert.equal(pendingIntent(win),'seedance26');});
 test('expired or malformed pending model is ignored',()=>{const win={sessionStorage:{getItem:()=>JSON.stringify({key:'seedance26',expires:Date.now()-1})}};assert.equal(pendingIntent(win),null);win.sessionStorage.getItem=()=>'{';assert.equal(pendingIntent(win),null)});
 test('model discovery cannot invoke generation or payment endpoints and hooks into existing controls',()=>{const s=fs.readFileSync('model-discovery.js','utf8');assert.ok(!s.includes('/api/stripe'));assert.ok(!s.includes('flowvidCreateHandler'));assert.ok(!s.includes('generationStart'));assert.match(s,/select.dispatchEvent\(new win.Event\('change'/);const gen=fs.readFileSync('generate-prod.html','utf8');assert.match(gen,/window\.PinaModelDiscovery\?\.setAvailability\(configs\)/);assert.match(gen,/hasPendingIntent\(\) && await getToken\(\)/);assert.match(gen,/\$\('create'\)\.onclick=guardedStart/)});
+
+test('starter banner price matches unchanged checkout pack and existing 480p credit formula',()=>{
+ const {seedance20Right480Credits}=require('../api/_lib/video-pricing');
+ assert.equal(seedance20Right480Credits('bytedance/seedance-2.0-fast','480p','text_to_video',5,'9:16'),20);
+ assert.match(fs.readFileSync('api/stripe-checkout.js','utf8'),/credits_100:\s*\{ name: '100 credits',\s*amount: 500,\s*credits: 100/);
+ assert.match(fs.readFileSync('index.html','utf8'),/Seedance 2.0 Fast（480p・5秒）20クレジット／100円相当/);
+});
+test('starter return is fixed, scoped, expires, and does not affect other model clicks',()=>{
+ const {starterDestination,pendingStarter}=require('../model-discovery');
+ const store=new Map(),win={sessionStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)},history:{replaceState(){}},location:{href:'https://pinastudio.jp/generate-prod.html?mode=text_to_video&featured=seedance20fast&starter=1'}};
+ captureUrlIntent(win);assert.equal(pendingStarter(win),true);assert.equal(starterDestination(win),'./generate-prod.html?mode=text_to_video&featured=seedance20fast&starter=1');
+ storeIntent(win,'seedance26',true);assert.equal(starterDestination(win),null);
+ win.location.href='https://pinastudio.jp/generate-prod.html?mode=image_to_video&featured=seedance20fast&starter=1';captureUrlIntent(win);assert.equal(starterDestination(win),null);
+ storeIntent(win,'seedance20fast',true);const key='pina_featured_model_v1';store.set(key,JSON.stringify({key:'seedance20fast',starter:true,expires:Date.now()-1}));assert.equal(starterDestination(win),null);
+});
+test('starter login return never supersedes authorized MCP return and keeps confirmed-user checks',()=>{
+ const html=fs.readFileSync('login.html','utf8');
+ assert.match(html,/normalLoginDestination==='\.\/profile\.html'\?\(window\.PinaModelDiscovery\?\.starterDestination\(\)\|\|normalLoginDestination\):normalLoginDestination/);
+ assert.match(html,/guard\.requireConfirmedUser\(client\)/);
+ assert.match(html,/if\(!confirmedUser\)return;/);
+ assert.match(html,/emailRedirectTo:'https:\/\/www\.pinastudio\.jp\/profile\.html'/);
+});
