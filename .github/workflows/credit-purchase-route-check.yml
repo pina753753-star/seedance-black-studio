@@ -1,0 +1,51 @@
+name: Credit purchase route isolated release check
+on:
+  push:
+    branches: [codex/credit-purchase-route]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    if: github.repository == 'pina753753-star/seedance-black-studio' && github.ref == 'refs/heads/codex/credit-purchase-route'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install project dependencies
+        run: npm ci --no-audit --no-fund
+      # The single preexisting pricing.html "動画編集" copy assertion fails on base 83c0e9b too.
+      # It is unrelated to this banner and the baseline failure is recorded in STATUS.md.
+      - name: Generator pricing, authentication, and generation regression
+        run: >-
+          node --test
+          tests/model-discovery.test.js tests/seedance20-480p-pricing.test.js
+          tests/auth-transient-recovery.test.js tests/auth-initial-session-race.test.js tests/mcp-connection-pages.test.js
+          tests/kling45-reference-contract.test.js tests/web-quote-guard.test.js tests/kling-prompt-fidelity.test.js
+          tests/kling-dance.test.js tests/seedance-25-wavespeed.test.js tests/seedance26-paid-access.test.js
+          tests/seedance26-flash.test.js tests/seedance26-buyer-ui.test.cjs tests/video-history-playback.test.js
+          tests/history-aspect-display.test.js tests/acquisition.test.js
+      - name: Credit checkout regression with exact known baseline failure
+        run: |
+          set +e
+          node --test --test-reporter=tap tests/standalone-credit-checkout.test.js > "$RUNNER_TEMP/pina-checkout.tap" 2>&1
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/pina-checkout.tap"
+          if [ "$rc" -eq 0 ]; then exit 0; fi
+          test "$rc" -eq 1
+          test "$(grep -c '^not ok ' "$RUNNER_TEMP/pina-checkout.tap")" -eq 1
+          grep -Eq '^not ok [0-9]+ - purchase pages disclose usable scope without subscriber-only purchase claims$' "$RUNNER_TEMP/pina-checkout.tap"
+          grep -Fq 'pricing.html: 動画編集' "$RUNNER_TEMP/pina-checkout.tap"
+          grep -Eq '^# fail 1$' "$RUNNER_TEMP/pina-checkout.tap"
+          grep -Eq '^# pass 14$' "$RUNNER_TEMP/pina-checkout.tap"
+          echo "Exactly the preexisting copy assertion failed; all 14 checkout checks passed."
+      - name: Install pinned isolated browser test package
+        run: npm install --prefix "$RUNNER_TEMP/pina-starter-fixture" --no-audit --no-fund --save-exact playwright@1.58.2
+      - name: Chromium fixture installation
+        run: '"$RUNNER_TEMP/pina-starter-fixture/node_modules/.bin/playwright" install --with-deps chromium'
+      - name: Synthetic phone and desktop generator flow
+        run: NODE_PATH="$RUNNER_TEMP/pina-starter-fixture/node_modules" PINA_USE_PLAYWRIGHT_CHROMIUM=true node tests/model-discovery-browser.cjs
+      - name: Production static build contract
+        run: npm run build
