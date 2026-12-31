@@ -43,3 +43,13 @@ test('generator has one native model selector inside settings after input, witho
  assert.doesNotMatch(gen,/data-discovery-gen-spotlight|data-discovery-gen-list|class="pina-discovery-generator"/);
  assert.match(fs.readFileSync('index.html','utf8'),/data-pina-model-home/);
 });
+
+test('credit purchase offer goes to the existing credit tab and never sets a generation intent',()=>{
+ const home=fs.readFileSync('index.html','utf8');
+ assert.match(home,/<a class="credit-banner" href="\.\/pricing\.html#credit"[^>]*>/);
+ assert.match(home,/<span class="credit-cta">クレジットを購入 →<\/span>/);
+ assert.doesNotMatch(home,/data-pina-starter/);
+ const pricing=fs.readFileSync('pricing.html','utf8');
+ assert.match(pricing,/location\.hash==='#credit'\)\{setBilling\('monthly',false\);setView\(true,false\)/);
+ assert.match(pricing,/id:'credits_100',label:'100 credits',price:'¥500'/);
+});

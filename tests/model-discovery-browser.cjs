@@ -8,6 +8,7 @@ const models=['bytedance/seedance-2.6','bytedance/seedance-2.6-flash','kwaivgi/k
 const names=['Seedance 2.6','Seedance 2.6 Flash','Kling 4.5 Preview','Kling 4.0','Kling 4.0'];
 (async()=>{
  const home=fs.readFileSync('index.html','utf8').replace(/<script\b(?![^>]*model-discovery\.js)[^>]*>[\s\S]*?<\/script>/gi,'');
+ const pricing=fs.readFileSync('pricing.html','utf8').replace(/<script\b[^>]*src=[^>]*><\/script>/gi,'');
  const realGen=fs.readFileSync('generate-prod.html','utf8');
  const section=realGen.match(/<div class="field" data-pina-model-generator>[\s\S]*?<\/div>/)[0];
  const style=realGen.match(/<style>[\s\S]*?<\/style>/)[0];
@@ -27,6 +28,8 @@ const names=['Seedance 2.6','Seedance 2.6 Flash','Kling 4.5 Preview','Kling 4.0'
  const server=http.createServer((req,res)=>{
   const url=new URL(req.url,'http://localhost');
   if(url.pathname==='/'){res.setHeader('content-type','text/html;charset=utf-8');return res.end(home)}
+  if(url.pathname==='/pricing.html'){res.setHeader('content-type','text/html;charset=utf-8');return res.end(pricing)}
+  if(url.pathname==='/api/stripe-checkout'&&req.method==='GET'){res.setHeader('content-type','application/json');return res.end('{}')}
   if(url.pathname==='/generate-prod.html'){res.setHeader('content-type','text/html;charset=utf-8');return res.end(gen)}
   if(url.pathname==='/api/seedance-start'){res.setHeader('content-type','application/json');return res.end(JSON.stringify(disabled?{seedance26:{visible:false},seedance26Flash:{visible:false}}:cfg))}
   const files={'/model-discovery.js':'application/javascript','/assets/brand/model-discovery.css':'text/css','/assets/brand/model-discovery-seedance26.webp':'image/webp','/assets/brand/pina-logo-header-full.png':'image/png','/assets/brand/credit-banner-film.webp':'image/webp'};
@@ -40,12 +43,25 @@ const names=['Seedance 2.6','Seedance 2.6 Flash','Kling 4.5 Preview','Kling 4.0'
   let count=0;
   for(const width of [320,390,1280]){
    const page=await browser.newPage({viewport:{width,height:844},deviceScaleFactor:2});
-   await page.route('**/*',route=>route.request().url().startsWith(address)?route.continue():route.abort());
+   const postRequests=[];
+   await page.route('**/*',route=>{if(route.request().method()!=='GET'){postRequests.push(route.request().url());return route.abort();}return route.request().url().startsWith(address)?route.continue():route.abort();});
    await page.goto(address);await page.locator('.pina-discovery-feature h2').waitFor();
    assert.equal(await page.locator('.pina-discovery-feature h2').innerText(),'Seedance 2.6');
    assert.equal(await page.locator('.pina-discovery-model').count(),8);
    assert.ok(await page.locator('.credit-photo').evaluate(e=>e.complete&&e.naturalWidth>0));
+   await page.screenshot({path:`/tmp/pina-credit-route-home-${width}.png`});
    await page.locator('.credit-banner').click();
+   await page.waitForURL('**/pricing.html#credit');
+   await page.locator('#creditView:not(.hidden)').waitFor();
+   assert.equal(await page.locator('#subscriptionView').isVisible(),false);
+   assert.equal(await page.locator('#creditTab.active').count(),1);
+   assert.equal(await page.locator('#packs .pack').count(),5);
+   assert.match(await page.locator('#packs .pack').first().innerText(),/100 credits[\s\S]*¥500/);
+   assert.equal(await page.evaluate(()=>sessionStorage.getItem('pina_featured_model_v1')),null);
+   assert.equal(postRequests.length,0,'opening credit pricing must never issue purchase or generation POST');
+   await page.screenshot({path:`/tmp/pina-credit-route-pricing-${width}.png`});
+   // Keep legacy starter URLs supported; the new banner no longer starts this route.
+   await page.goto(address+'/generate-prod.html?mode=text_to_video&featured=seedance20fast&starter=1');
    await page.waitForFunction(()=>document.getElementById('model').value==='bytedance/seedance-2.0-fast');
    assert.equal(await page.locator('#resolution').inputValue(),'480p');
    assert.equal(await page.locator('#duration').inputValue(),'5');
@@ -77,6 +93,7 @@ const names=['Seedance 2.6','Seedance 2.6 Flash','Kling 4.5 Preview','Kling 4.0'
    await page.locator('#referenceTab').click();
    await page.locator('#model').selectOption('kwaivgi/kling-v4.0/reference-to-video');
    assert.equal(await page.locator('#model').inputValue(),'kwaivgi/kling-v4.0/reference-to-video');
+   assert.equal(postRequests.length,0);
    count++;await page.close();
   }
   disabled=true;
