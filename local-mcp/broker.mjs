@@ -1,13 +1,23 @@
 import coreModule from './core.js';
 import {Provider,errors} from 'oidc-provider';
 // Local evaluation only: no default issuer, client, credentials, listener or store.
+// ChatGPT now sends its stable RFC 9207 callback to this existing pilot client.
+// Keep the configured exact callback for existing connections; never allow wildcards.
+export function brokerRedirectUris({issuer,resource,clientId,redirectUri}){
+ const allowed=[redirectUri];
+ if(issuer==='https://www.pinastudio.jp/mcp/oauth'&&resource==='https://www.pinastudio.jp/api/mcp'&&clientId==='pina-chatgpt-owner-pilot'&&new URL(redirectUri).origin==='https://chatgpt.com'){
+  const stable='https://chatgpt.com/connector_platform_oauth_redirect';
+  if(!allowed.includes(stable))allowed.push(stable);
+ }
+ return allowed;
+}
 export function createBroker({issuer,resource,clientId,redirectUri,Adapter,cookieKeys,jwks,findAccount}){
  const url=v=>{const u=new URL(v);if(u.protocol!=='https:'||u.username||u.password||u.hash||u.search)throw new Error('Exact HTTPS URL required');return v;};
  url(issuer);url(resource);url(redirectUri);
  if(issuer===resource||!clientId||!Adapter||!cookieKeys?.length||!jwks?.keys?.length||typeof findAccount!=='function')throw new Error('Explicit broker configuration required');
  const provider=new Provider(issuer,{
   adapter:Adapter, cookies:{keys:cookieKeys},jwks,
-  clients:[{client_id:clientId,redirect_uris:[redirectUri],response_types:['code'],grant_types:['authorization_code','refresh_token'],token_endpoint_auth_method:'none',scope:'credits:read generation:read generation:write'}],
+  clients:[{client_id:clientId,redirect_uris:brokerRedirectUris({issuer,resource,clientId,redirectUri}),response_types:['code'],grant_types:['authorization_code','refresh_token'],token_endpoint_auth_method:'none',scope:'credits:read generation:read generation:write'}],
   ttl:{Grant:3600,AccessToken:300,RefreshToken:3600,AuthorizationCode:60,Interaction:300,Session:3600},
   findAccount, pkce:{required:()=>true},scopes:['credits:read','generation:read','generation:write'],responseTypes:['code'],clientAuthMethods:['none'],rotateRefreshToken:true,
   issueRefreshToken:()=>true,
