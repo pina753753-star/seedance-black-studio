@@ -38,7 +38,6 @@ const path=require('node:path');
  await page.selectOption('#aspect','9:16');
  assert.equal(calls.length,0);
  await page.fill('#prompt','風が吹く。\n「やった！」');
- await page.locator('#create').click({timeout:3500});
  await page.waitForFunction(()=>document.querySelector('#create').textContent.includes('180'));
  assert.equal(calls.length,1);
  assert.equal(calls[0][1].aspect_ratio,'9:16');
@@ -49,6 +48,6 @@ const path=require('node:path');
  assert.equal(calls[1][1].seedance26_quote_fingerprint,'a'.repeat(64));
  assert.equal(calls[1][1].estimated_credits,180);
  assert.ok(!errors.length, errors.join('|'));
- console.log('Mobile viewport: explicit text quote and confirmation, exact multiline payload, no network outside mock.');
+ console.log('Mobile viewport: automatic read-only quote and explicit generation, exact multiline payload, no network outside mock.');
  } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

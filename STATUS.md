@@ -1160,3 +1160,7 @@ Supabase本番プロジェクト(`jflpjsdjmlkmkqfahxwy`, ap-northeast-1, ACTIVE_
 - Node 356/356合格（旧2.6復旧テストのモックを最新実装に適合させ、既存正常系および新しいowner 4.5/2.6の証跡・API・UIを再検証）。隔離PGlite：OFF/別ユーザー/誤料金/未マーク拒否、4.5 225cr free控除・同一タスク再控除なし・正確返還、2.6 180cr free控除・通常paid claim拒否・owner claim一度のみ・正確返還、一般権限拒否。Chromium既存4・マイページ/残高・運営者キャラクター試行、build/diff check合格。実生成・課金・DB変更なし。明示承認後にPreview/CI・DB制御OFFのまま適用、権限確認、本番配信一致後に管理者1名だけ有効化予定。
 
 - 2026-12-31 20:13 JST: owner approved commit/push, Preview verification and owner-only production rollout. No generation or new credits authorized.
+
+### 2026-12-31 23:49 JST — Seedance 2.6 generation UI
+- Owner reported a disabled quote button and explicit image reattachment notice. Production read-only checks confirmed owner access and 3,403 credits, and 2.6-specific reupload arrived; no new generation observed at the initial check. Live provider quote response is not yet verified.
+- Replace normal two-click quote/start with debounced, read-only automatic quote (12s timeout, stale-input guard, no charge); only the explicit create click starts generation after exact credits are shown. Failed quotes remain retryable. Owner-only wording removed from routine Seedance/Kling generation screen; server entitlements, upload ownership, provider price checks, debit/refund/recovery unchanged.
