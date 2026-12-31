@@ -265,8 +265,8 @@
 <script>
 window.FlowVidAuthGuard.requireConfirmedUser(window.flowvidSupabaseClient?.());
 </script>
-<script src="./flowvid-history.js?v=118"></script>
-<script src="./flowvid-open-inline.js?v=8"></script>
+<script src="./flowvid-history.js?v=119"></script>
+<script src="./flowvid-open-inline.js?v=9"></script>
 
 <script>
 const $=id=>document.getElementById(id);
@@ -1298,7 +1298,7 @@ function s26RecoveryCard(cardId,requestId,close){
   if(!f)return;
   _ptProgressStop(cardId);f.innerHTML='';
   const wrap=document.createElement('div');wrap.style.cssText='padding:14px;text-align:center;line-height:1.6';
-  const msg=document.createElement('p');msg.setAttribute('role','status');msg.textContent='生成の受付状況を確認しています。再度作成せず、このままお待ちください。';wrap.appendChild(msg);
+  const msg=document.createElement('p');msg.setAttribute('role','status');msg.textContent='生成の受付を確認中です。再度作成せずお待ちください。';wrap.appendChild(msg);
   if(requestId&&close){const btn=document.createElement('button');btn.type='button';btn.textContent='受付確認を終了（未受付の場合のみ）';btn.onclick=close;wrap.appendChild(btn);}
   f.appendChild(wrap);
 }
@@ -1328,7 +1328,7 @@ function s26StartRecovery({key=null,requestId=null,taskId=null,cardId,closeOnSta
       if(stopped)return;
       if(!response.ok||data?.ok!==true){_ptSetNet(currentCard,response?.status===401||response?.status===403?'auth':'transient');return;}
       _ptSetNet(currentCard,null);
-      if(data.state==='closed'&&requestId){stop();s26ForgetRequest(lastKey,requestId);_ptRemove(currentCard);s26RecoveryNotice(refusalNotice||'受付されていなかったことを確認しました。クレジットは消費されていません。');updateCreditUi();return;}
+      if(data.state==='closed'&&requestId){stop();s26ForgetRequest(lastKey,requestId);_ptRemove(currentCard);s26RecoveryNotice((refusalNotice?refusalNotice+' ':'受付されていなかったことを確認しました。')+'クレジットは消費されていません。');updateCreditUi();return;}
       if(data.state==='retired'&&requestId){stop();s26ForgetRequest(lastKey,requestId);_ptRemove(currentCard);s26RecoveryNotice('受付済みのタスクを確認できませんでした。履歴かサポートでご確認ください。');updateCreditUi();return;}
       if(data.state==='unknown')return;
       if(!s26Uuid(data.taskId)||taskId&&data.taskId!==taskId)return;
@@ -1436,8 +1436,22 @@ async function start(){
       if(!directAccepted){
         // Even non-2xx can follow a committed reserve; inspect exact owner request.
         // For a known pre-reservation refusal show the reason without calling it a render failure.
-        const refused=!res.ok&&[400,402,403,409,429].includes(res.status);
-        const refusalNotice=refused?'生成前の確認：'+(res.status===402?(quote26?.ownerModelCredits?'利用できるクレジットを再確認してください。':'利用できる有料クレジットを再確認してください。'):seedance26QuoteErrorMessage(data.error)):null;
+        const preReservationCodes=new Set(['invalid_estimated_credits','seedance26_credits_required','seedance26_subscription_required','resolution_subscription_required','seedance26_unavailable','seedance26_quote_unavailable','seedance26_quote_invalid','seedance26_quote_stale','seedance26_credit_cost_changed','seedance26_upload_required','content_safety_check_unavailable','content_policy_violation','generation_control_unavailable','video_generation_temporarily_disabled','plan_check_unavailable','generation_already_in_progress','generation_cooldown_active']);
+        const refused=!res.ok&&([400,402,403,409,429].includes(res.status)||preReservationCodes.has(data.error));
+
+        const publicReasons={
+          content_safety_check_unavailable:'安全確認サービスに一時的な問題が発生しました。時間をおいて再試行してください。',
+          content_policy_violation:'入力内容がコンテンツポリシーに抵触したため、生成できませんでした。',
+          seedance26_unavailable:'現在Seedance 2.6の生成受付が利用できません。',
+          seedance26_credit_cost_changed:'クレジット数が変更されました。新しい金額を確認してください。',
+          generation_control_unavailable:'現在の生成受付状況を確認できません。',
+          video_generation_temporarily_disabled:'現在動画生成を一時停止しています。',
+          plan_check_unavailable:'アカウントの利用条件を確認できません。',
+          generation_already_in_progress:'現在生成中の動画があります。',
+          generation_cooldown_active:'前回の生成終了から60秒お待ちください。',
+          resolution_subscription_required:'この解像度は有効なサブスク限定です。'
+        };
+        const refusalNotice=refused?'生成前の確認：'+(res.status===402?(quote26?.ownerModelCredits?'利用できるクレジットを再確認してください。':'利用できる有料クレジットを再確認してください。'):(publicReasons[data.error]||seedance26QuoteErrorMessage(data.error))):(!res.ok?'生成受付に失敗しました（エラー '+res.status+'）。':null);
         if(refused){setSeedance26QuoteNotice(key26,refusalNotice);seedance26Price=null;}
         s26StartRecovery({key:requestKey26,requestId:clientRequest26,cardId:tmpId,closeOnStart:refused,refusalNotice});_activePtId='';
         return;

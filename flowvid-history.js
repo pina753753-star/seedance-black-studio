@@ -164,11 +164,12 @@
 
   function selectedModel(){const model=$('model')?.value||STANDARD_MODEL;return model===LEGACY_LITE_MODEL?FAST_MODEL:model}
   function credits(){const args={mode:currentMode(),duration:Number($('duration')?.value||5),resolution:$('resolution')?.value||'720p',model:selectedModel(),aspectRatio:$('aspect')?.value||'9:16'};if(typeof window.flowvidComputeCredits==='function')return window.flowvidComputeCredits(args);return null}
-  function updateCreate(){const b=$('create'),c=credits();if(b)b.textContent=c===null?'料金を確認できません。再読み込みしてください':'作成する ✦ '+c}
+  function updateCreate(){if(['bytedance/seedance-2.6','bytedance/seedance-2.6-flash'].includes(selectedModel()))return;const b=$('create'),c=credits();if(b)b.textContent=c===null?'料金を確認できません。再読み込みしてください':'作成する ✦ '+c}
   function startTimeout(ms){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);return {signal:c.signal,clear:()=>clearTimeout(t)}}
   async function parseJsonResponse(res){const text=await res.text();try{return text?JSON.parse(text):{}}catch(_){return{ok:false,error:text.slice(0,200)||'Invalid response'}}}
   function showError(msg){const now=$('now'),job=$('job'),create=$('create');if(job)job.textContent='送信失敗: '+String(msg||'unknown').slice(0,90);if(create)create.disabled=false;if(now)now.classList.add('show')}
   async function robustStart(){
+    if(['bytedance/seedance-2.6','bytedance/seedance-2.6-flash'].includes(selectedModel()))return; // no legacy submit without exact quote and request ID
     const prompt=($('prompt')?.value||'').trim();
     const mode=currentMode();
     const refs=getRefs();

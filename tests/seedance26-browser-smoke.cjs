@@ -27,6 +27,7 @@ const path=require('node:path');
   }
   if(u.pathname==='/api/seedance26-request-state')return route.fulfill({json:{ok:true,state:'failed',taskId:'00000000-0000-4000-8000-000000000002',refunded:true,noCharge:false}});
   if(u.pathname.startsWith('/api/'))return route.fulfill({json:{ok:true}});
+  if(['flowvid-open-inline.js','flowvid-history.js','dance-kling.js','model-discovery.js','flowvid-video-edit-vllo.js'].includes(path.basename(u.pathname)))return route.fulfill({contentType:'application/javascript',body:fs.readFileSync(path.join(__dirname,'..',path.basename(u.pathname)),'utf8')});
   if(u.pathname.endsWith('.js'))return route.fulfill({contentType:'application/javascript',body:''});
   return route.abort();
  });

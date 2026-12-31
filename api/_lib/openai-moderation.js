@@ -171,7 +171,12 @@ async function runSingleModerationRequest(batch, apiKey, timeoutMs) {
   }
 }
 
-async function runBatchesWithConcurrencyLimit(batches, apiKey, timeoutMs, limit) {
+// Only retry an unavailable transmission; NEVER retry a policy decision to seek a different result.
+function isTransientModerationFailure(result){
+  return result?.ok===false&&(['timeout','network_error'].includes(result.errorCode)||
+    (result.errorCode==='openai_http_error'&&(result.httpStatus===429||result.httpStatus>=500&&result.httpStatus<600)));
+}
+async function runBatchesWithConcurrencyLimit(batches, apiKey, timeoutMs, limit, retryTransient=false) {
   const results = new Array(batches.length);
   let nextIndex = 0;
 
@@ -179,11 +184,10 @@ async function runBatchesWithConcurrencyLimit(batches, apiKey, timeoutMs, limit)
     while (nextIndex < batches.length) {
       const currentIndex = nextIndex;
       nextIndex += 1;
-      results[currentIndex] = await runSingleModerationRequest(
-        batches[currentIndex],
-        apiKey,
-        timeoutMs
-      );
+      const first=await runSingleModerationRequest(batches[currentIndex],apiKey,timeoutMs);
+      results[currentIndex]=retryTransient&&isTransientModerationFailure(first)
+        ? await runSingleModerationRequest(batches[currentIndex],apiKey,timeoutMs)
+        : first;
     }
   }
 
@@ -214,7 +218,8 @@ async function moderateContent(prompt, imageUrls, options = {}) {
     batches,
     apiKey,
     timeoutMs,
-    concurrency
+    concurrency,
+    options.retryTransient===true
   );
   const failed = results.find((result) => !result.ok);
   if (failed) return failed;

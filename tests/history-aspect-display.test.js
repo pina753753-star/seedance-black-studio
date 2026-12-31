@@ -28,5 +28,5 @@ test('completed and pending chips use the label, while request and saved ratio k
  assert.match(page,/esc\(window\.flowvidHistoryAspectLabel\(task\.aspect_ratio\)\)/);
  assert.match(page,/data-ptask-aspect="\x27\+esc\(task\.aspect_ratio\|\|'\x27\)/);
  assert.match(page,/arCss=String\(task\.aspect_ratio\|\|'9:16'\)\.replace\(':','\/'\)/);
- assert.match(page,/flowvid-history\.js\?v=118/);
+ assert.match(page,/flowvid-history\.js\?v=119/);
 });

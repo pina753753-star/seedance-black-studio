@@ -40,6 +40,7 @@ function seedance20Right480Credits(model,resolution,mode,duration,aspectRatio='9
 }
 
   function computeCredits({duration,resolution,model,mode,plan,aspectRatio,aspect_ratio,storyboardOrigin}){
+    if(model==='bytedance/seedance-2.6'||model==='bytedance/seedance-2.6-flash')return null; // exact server quote, never legacy estimate
     if(model==='kwaivgi/kling-v4.0/text-to-video')return window.flowvidKling40TextCredits?.(duration,resolution)??null;
     if(model==='kwaivgi/kling-v4.0/reference-to-video')return window.flowvidKling40ReferenceCredits?.(duration,resolution)??null;
     if(model==='kwaivgi/kling-v4.5-preview')return window.flowvidKling45Credits?.(duration,resolution,mode)??null;
@@ -77,6 +78,7 @@ function seedance20Right480Credits(model,resolution,mode,duration,aspectRatio='9
   function syncCreditButton(){
     const button=document.getElementById('create');
     if(!button||button.disabled)return;
+    if(['bytedance/seedance-2.6','bytedance/seedance-2.6-flash'].includes(document.getElementById('model')?.value))return;
     const expected='作成する ✦ '+calculateCredits();
     if(button.textContent!==expected)button.textContent=expected;
   }
@@ -273,7 +275,9 @@ function seedance20Right480Credits(model,resolution,mode,duration,aspectRatio='9
     if(option1080)option1080.textContent='1080p（高画質・最終出力向け）';
 
     applyPricingDefaults(select);
-    window.creditEstimate=calculateCredits;
+    const inlineEstimate=window.__flowvidNativeCreditEstimate||window.creditEstimate;
+    window.__flowvidNativeCreditEstimate=inlineEstimate;
+    window.creditEstimate=()=>['bytedance/seedance-2.6','bytedance/seedance-2.6-flash'].includes(select.value)?inlineEstimate?.()??null:calculateCredits();
     window.__flowvidFastCreditEstimate=true;
     installCreditSync();
     installModeImageReset();
