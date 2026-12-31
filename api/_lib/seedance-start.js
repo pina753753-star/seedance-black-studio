@@ -6,6 +6,7 @@ const { requireConfirmedAuth } = require('./confirmed-auth.js');
 const { checkGenerationControl, REFUND_UNCONFIRMED_MESSAGE } = require('./generation-control.js');
 const { calculateVideoCreditCost } = require('./video-pricing.js');
 const { SEEDANCE_26_MODEL, SEEDANCE_26_FLASH_MODEL, isSeedance26Model, canQuoteSeedance26, canStartSeedance26, prepareSeedance26Start, resolveSeedance26StartPrice } = require('./seedance26-start-policy');
+const {isMagi25Model,canStartMagi25,prepareMagi25Start,resolveMagi25StartPrice,magi25PaidCredits}=require('./magi25-policy');
 const { submitSeedance26 } = require('./seedance26-submit-adapter');
 const { resolveWebhookSecret } = require('./seedance26-webhook-secret');
 const { DEFAULT_MODEL, validateVideoGenerationOptions } = require('./video-model-validation.js');
@@ -336,7 +337,7 @@ async function createTask(db, { userId, mode, model, prompt, resolution, duratio
     const { data, error } = await db.rpc(clientRequestId?'seedance26_reserve_request':'reserve_generation_task', {
       p_user_id:       userId,
       p_mode:          mode,
-      ...(clientRequestId?{p_request_id:clientRequestId,...(model===SEEDANCE_26_FLASH_MODEL?{p_model:model}:{})}:{p_model:String(model || DEFAULT_MODEL)}),
+      ...(clientRequestId?{p_request_id:clientRequestId,...((model===SEEDANCE_26_FLASH_MODEL||isMagi25Model(model))?{p_model:model}:{})}:{p_model:String(model || DEFAULT_MODEL)}),
       p_prompt:        prompt,
       p_resolution:    resolution,
       p_duration_secs: Number(duration),
@@ -428,6 +429,7 @@ return async function handler(req, res) {
         ? { creditsPerSecond: KLING40_REFERENCE_RATES, viewOnly: kling40ReferencePreview(process.env) } : null,
       seedance26: canQuoteSeedance26(process.env) ? {visible:true} : null,
       seedance26Flash: canQuoteSeedance26(process.env,SEEDANCE_26_FLASH_MODEL) ? {visible:true} : null,
+      magi25: canStartMagi25(process.env) ? {visible:true,viewOnly:false} : null,
       note: 'POST only. Authorization: Bearer <supabase-jwt> required.',
       requiredEnv: 'OPENROUTER_API_KEY and WAVESPEED_API_KEY for Seedance 2.5 standard/Turbo'
     });
@@ -459,13 +461,14 @@ return async function handler(req, res) {
 
   try {
     const body = jsonBody(req);
-    const isSeedance26 = isSeedance26Model(body.model);
+    const isMagi25=isMagi25Model(body.model);
+    const isSeedance26 = isSeedance26Model(body.model)||isMagi25;
     let seedance26 = null;
     if (isSeedance26) {
-      if (!canStartSeedance26(process.env, user.id, body.model)) {
-        return res.status(503).json({ok:false,error:'seedance26_unavailable',message:'Seedance 2.6は現在利用できません。'});
+      if (!(isMagi25?canStartMagi25(process.env):canStartSeedance26(process.env, user.id, body.model))) {
+        return res.status(503).json({ok:false,error:'seedance26_unavailable',message:isMagi25?'MAGI-2.5は現在利用できません。':'Seedance 2.6は現在利用できません。'});
       }
-      seedance26 = prepareSeedance26Start(body,{userId:user.id,env:process.env});
+      seedance26 = (isMagi25?prepareMagi25Start:prepareSeedance26Start)(body,{userId:user.id,env:process.env});
       if (!seedance26.ok) return res.status(400).json(seedance26);
       if(!body.client_request_id)return res.status(400).json({ok:false,error:'seedance26_request_id_required'});
     }
@@ -480,7 +483,7 @@ return async function handler(req, res) {
     // Seedance 2.0 defaults for backward compatibility.
     const options = seedance26 ? {
       ok:true, model:seedance26.input.model, mode:seedance26.input.mode,
-      resolution:seedance26.payload.resolution, duration:seedance26.payload.duration,
+      resolution:isMagi25?'1080p':seedance26.payload.resolution, duration:seedance26.payload.duration,
       aspectRatio:seedance26.payload.aspect_ratio || 'auto'
     } : validateVideoGenerationOptions({
       model: body.model,
@@ -590,7 +593,7 @@ return async function handler(req, res) {
     let generationAccess;
     if (isSeedance26) {
       generationAccess = await getSeedance25Entitlement(db, user.id, { paidOnly: true });
-      if (generationAccess.ok && (!generationAccess.allowed || generationAccess.freeCreditAccess === true)) return res.status(403).json({ok:false,error:'seedance26_credits_required',message:'Seedance 2.6は、有効なサブスクまたは確認済みの購入クレジットで利用できます。'});
+      if (generationAccess.ok && (!generationAccess.allowed || generationAccess.freeCreditAccess === true)) return res.status(403).json({ok:false,error:'seedance26_credits_required',message:isMagi25?'MAGI-2.5は有効なサブスクと有料クレジットが必要です。':'Seedance 2.6は、有効なサブスクまたは確認済みの購入クレジットで利用できます。'});
       generationPlan = generationAccess.plan;
     }
     if (isKling45 || isKling40) {
@@ -747,7 +750,7 @@ return async function handler(req, res) {
 
     // Pass an exact server-built pricing object. Never spread the browser body
     // into the trusted referenceDanceBillableSeconds field.
-    const seedance26Quote = seedance26 ? await resolveSeedance26StartPrice(seedance26, body, process.env) : null;
+    const seedance26Quote = seedance26 ? (isMagi25?await resolveMagi25StartPrice(seedance26,body,{userId:user.id,env:process.env},{apiKey:process.env.WAVESPEED_API_KEY,fetchImpl:fetch}):await resolveSeedance26StartPrice(seedance26, body, process.env)) : null;
     if (seedance26Quote && !seedance26Quote.ok) {
       return res.status(seedance26Quote.status).json({ok:false,error:seedance26Quote.error,
         ...(seedance26Quote.credits ? {credits:seedance26Quote.credits} : {}),
@@ -756,7 +759,7 @@ return async function handler(req, res) {
     // Confirm that the signed recovery callback can be verified before reserving
     // or deducting any 2.6 credits, including the opt-in provider-secret source.
     if (seedance26 && !await resolveWebhookSecret(process.env)) {
-      return res.status(503).json({ok:false,error:'seedance26_unavailable',message:'Seedance 2.6は現在利用できません。'});
+      return res.status(503).json({ok:false,error:'seedance26_unavailable',message:isMagi25?'MAGI-2.5は現在利用できません。':'Seedance 2.6は現在利用できません。'});
     }
     const creditCost = seedance26Quote ? seedance26Quote.credits : isKlingDance
       ? klingDance.klingDanceCredits(klingDanceSeconds)
@@ -828,7 +831,7 @@ return async function handler(req, res) {
     // Authentication has already succeeded above. Fail closed before any task,
     // credit, or OpenRouter work if moderation blocks or cannot complete.
     const moderation = await moderateContent(prompt, isKling45Reference ? kling45RefPayload.images : isKling40Reference ? kling40Images : seedance26 ?
-      [seedance26.payload.image,seedance26.payload.last_image,...(seedance26.payload.reference_images || [])].filter(Boolean) : collectModerationImageUrls(body));
+      [seedance26.payload.image,seedance26.payload.last_image,...(isMagi25?seedance26.payload.images||[]:seedance26.payload.reference_images || [])].filter(Boolean) : collectModerationImageUrls(body));
     const moderationDecision = await resolveModerationDecision(prompt, moderation);
     if (!moderationDecision.ok) {
       console.error(
@@ -889,7 +892,9 @@ return async function handler(req, res) {
       .select('free_credits,subscription_credits,purchased_credits')
       .eq('user_id', user.id)
       .maybeSingle();
-    const total = (isKling45Reference ? 0 : Number(bal?.free_credits || 0)) + Number(bal?.subscription_credits || 0) + Number(bal?.purchased_credits || 0);
+    const magiPaid=isMagi25?await magi25PaidCredits(db,user.id,generationAccess):null;
+    if(magiPaid&&!magiPaid.ok)return res.status(503).json(magiPaid);
+    const total = isMagi25 ? magiPaid.credits : (isKling45Reference ? 0 : Number(bal?.free_credits || 0)) + Number(bal?.subscription_credits || 0) + Number(bal?.purchased_credits || 0);
     if (total < creditCost) {
       return res.status(402).json({
         ok: false,

@@ -11,3 +11,12 @@ test('homepage direct links select explicit supported model and mode only',()=>{
 test('featured intent contains only allowlisted model; private query ignored',()=>{const storage=new Map();let newUrl;const win={location:{href:'https://pinastudio.jp/generate-prod.html?mode=text_to_video&featured=seedance26'},history:{replaceState:(a,b,url)=>{newUrl=url}},sessionStorage:{setItem:(k,v)=>storage.set(k,v),getItem:k=>storage.get(k)}};captureUrlIntent(win);assert.equal(pendingIntent(win),'seedance26');assert.equal(newUrl.searchParams.get('featured'),null);assert.equal(newUrl.searchParams.get('mode'),'text_to_video');storeIntent(win,'javascript:alert(1)');assert.equal(pendingIntent(win),'seedance26');win.location.href='https://pinastudio.jp/generate-prod.html?featured=unknown';captureUrlIntent(win);assert.equal(pendingIntent(win),'seedance26');});
 test('expired or malformed pending model is ignored',()=>{const win={sessionStorage:{getItem:()=>JSON.stringify({key:'seedance26',expires:Date.now()-1})}};assert.equal(pendingIntent(win),null);win.sessionStorage.getItem=()=>'{';assert.equal(pendingIntent(win),null)});
 test('model discovery cannot invoke generation or payment endpoints and hooks into existing controls',()=>{const s=fs.readFileSync('model-discovery.js','utf8');assert.ok(!s.includes('/api/stripe'));assert.ok(!s.includes('flowvidCreateHandler'));assert.ok(!s.includes('generationStart'));assert.match(s,/select.dispatchEvent\(new win.Event\('change'/);const gen=fs.readFileSync('generate-prod.html','utf8');assert.match(gen,/window\.PinaModelDiscovery\?\.setAvailability\(configs\)/);assert.match(gen,/hasPendingIntent\(\) && await getToken\(\)/);assert.match(gen,/\$\('create'\)\.onclick=guardedStart/)});
+
+test('MAGI-2.5 only advertised when actual config explicitly live; no non-generation modes',()=>{
+ const on={...open,magi25:{visible:true,viewOnly:false}};
+ assert.ok(liveCatalog(on).some(m=>m.key==='magi25'));
+ for(const magi25 of [null,{visible:true},{visible:true,viewOnly:true},{visible:'true',viewOnly:false}])assert.equal(liveCatalog({...open,magi25}).some(m=>m.key==='magi25'),false);
+ for(const mode of ['text_to_video','image_to_video','reference_to_video'])assert.equal(modelIdForMode(get('magi25'),mode,on),'sand-ai/magi-2.5');
+ assert.equal(modelIdForMode(get('magi25'),'video_edit',on),null);
+ assert.match(launchUrl(get('magi25'),on),/featured=magi25/);
+});

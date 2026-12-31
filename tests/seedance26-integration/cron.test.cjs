@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const {MODEL,FLASH_MODEL,isSeedance26Model,LEGACY_FILTER,WAVESPEED_TRACKED_OR_LEGACY,reconcileSeedance26Unlinked}=require('../../api/_lib/seedance26-reconcile');
+const {MODEL,FLASH_MODEL,MAGI25_MODEL,isSeedance26Model,LEGACY_FILTER,WAVESPEED_TRACKED_OR_LEGACY,reconcileSeedance26Unlinked}=require('../../api/_lib/seedance26-reconcile');
 const seen=[],id=(n)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const old=new Date(Date.now()-3*3600000).toISOString(),day=new Date(Date.now()-25*3600000).toISOString(),now=new Date().toISOString();
 const rows=[
@@ -34,7 +34,7 @@ function mockDb({data=rows,override=null,ignoreOr=false}={}){
     or(v){calls.push(['or',v]);if(ignoreOr)return q;
       if(v===LEGACY_FILTER)filters.push(r=>!isSeedance26Model(r.model));
       else if(v===WAVESPEED_TRACKED_OR_LEGACY)filters.push(r=>!isSeedance26Model(r.model)||r.api_task_id!==null);
-      else if(v.startsWith('created_at.gte.')&&v.endsWith(',model.eq."'+FLASH_MODEL+'"')){
+      else if(v.startsWith('created_at.gte.')&&v.endsWith(',model.eq."'+MAGI25_MODEL+'"')){
         const cutoff=v.slice('created_at.gte.'.length,v.indexOf(',model.eq.'));filters.push(r=>r.created_at>=cutoff||isSeedance26Model(r.model));
       }else throw Error('unexpected or: '+v);
       return q;
@@ -87,4 +87,13 @@ test('failed selector or individual RPC does not suppress other queue or legacy 
  assert.equal(r.body.seedance26Recovery.preclaim.refunded,1);assert.ok(db.calls.some(x=>x[0]==='poll'));
  const calls=[];const x=await reconcileSeedance26Unlinked({rpc:async(name,args)=>{calls.push([name,args]);if(name.startsWith('seedance26_due'))return{data:Array.from({length:10},(_,i)=>({task_id:id(20+i)}))};if(args.p_task_id===id(20))throw Error('synthetic');return{data:{ok:true,code:'refunded'}}}});
  assert.equal(x.claimed.checked,5);assert.equal(x.claimed.refunded,4);assert.equal(x.preclaim.checked,5);assert.equal(x.preclaim.refunded,4);
+});
+
+test('old MAGI unlinked rows never expire or enter legacy cron; only the owner can read pending',async()=>{
+ const data=[{...rows[6],id:id(40),model:MAGI25_MODEL},{...rows[7],id:id(41),model:MAGI25_MODEL},{...rows[8],id:id(42),model:MAGI25_MODEL}];
+ const db=mockDb({data});const pending=await run(load('pending-tasks.js',db));
+ assert.equal(pending.status,200);assert.deepEqual(db.calls.find(x=>x[0]==='updatedIds')[1],[]);
+ assert.deepEqual(pending.body.tasks.map(t=>t.id),[id(40),id(41)]);
+ const cron=mockDb({data,ignoreOr:true});await run(load('openrouter-reconcile.js',cron));
+ assert.equal(cron.calls.filter(x=>x[0]==='rpc'&&x[1]==='refund_generation_task_atomic').length,0);
 });

@@ -1,5 +1,5 @@
 const coreHandler = require('./_lib/seedance-start.js');
-const { isSeedance26Model } = require('./_lib/seedance26-start-policy');
+const { isRecoverableWaveSpeedModel:isSeedance26Model } = require('./_lib/magi25-policy');
 
 const { KLING45_MODEL } = require('./_lib/kling45-preview');
 
