@@ -935,6 +935,8 @@ test('ordinary Seedance 2.5 reference 15s 720p opts into bounded transient recov
  const r=await runStart(body);
  assert.equal(r.res.code,202,JSON.stringify(r.res.body));
  assert.equal(r.calls.moderationOptions.retryTransient,true);
+ assert.equal(r.calls.moderationOptions.trustedImageOrigin,'https://jflpjsdjmlkmkqfahxwy.supabase.co');
+ assert.equal(r.calls.moderationOptions.trustedImageBucket,'reference-images');
  assert.equal(deductions(r).length,1);assert.equal(deductions(r)[0].args.p_credit_cost,495);
  assert.equal(r.providerCalls.length,1);
 });

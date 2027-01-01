@@ -2,7 +2,7 @@ const {ownerPrefix:kling45ReferenceOwnerPrefix} = require('./_lib/kling45-refere
 const { seedance26OwnerPrefix } = require('./_lib/seedance26-owned-images');
 const { createClient } = require('@supabase/supabase-js');
 const { requireConfirmedAuth } = require('./_lib/confirmed-auth.js');
-const { moderateContent } = require('./_lib/openai-moderation.js');
+const { moderateReferenceImageBytes } = require('./_lib/openai-moderation.js');
 const { resolveReferenceImageModerationDecision } = require('./_lib/reference-image-moderation-decision.js');
 
 // クライアントが署名付きURL経由でreference-image-quarantine(非公開バケット)へ
@@ -24,11 +24,6 @@ const ALLOWED_MIME_TYPES = new Set([
 ]);
 const MAX_FILE_BYTES = 20 * 1024 * 1024; // 20MB。reference-image-upload-url.js・quarantineバケットのfile_size_limitと揃える
 const QUARANTINE_BUCKET = 'reference-image-quarantine';
-// OpenAI Moderationが隔離バケットの非公開オブジェクトを取得するための
-// 一時的な署名付きURLの有効期限。OpenAI側のフェッチは通常数秒で完了するため、
-// 十分な余裕を持たせつつ、不要に長く公開されたままにならない値にしている。
-const MODERATION_SIGNED_URL_TTL_SECONDS = 60;
-
 // pathは常に "verification/<userId>/..." の形式で、reference-image-upload-url.js
 // が発行したものだけを受け付ける。他ユーザーのpathを指定して不正に確認させることを防ぐ。
 function pathBelongsToUser(path, userId) {
@@ -100,32 +95,14 @@ module.exports = async function handler(req, res) {
       return res.status(413).json({ ok: false, error: 'Image exceeds 20 MB limit' });
     }
 
-    // OpenAI Moderationによる画像内容検査。判定にはhttps URLが必要なため、
-    // 非公開の隔離バケットに対して短時間だけ有効な署名付きURLを発行する
-    // (既に取得済みのbufferは、この後の公開バケットへの複製にのみ使う)。
-    const { data: signedUrlData, error: signedUrlError } = await supabase.storage
-      .from(QUARANTINE_BUCKET)
-      .createSignedUrl(path, MODERATION_SIGNED_URL_TTL_SECONDS);
-
-    if (signedUrlError || !signedUrlData?.signedUrl) {
-      console.error('[reference-image-confirm-upload] failed to create signed URL for moderation:', signedUrlError?.message);
-      // 検査用URLを発行できず安全確認自体ができないため、フェイルクローズ
-      // (公開バケットへは進めない)。隔離画像は削除せず残し、再試行で
-      // 再検証できるようにする。
-      return res.status(503).json({
-        ok: false,
-        error: 'REFERENCE_IMAGE_SAFETY_UNAVAILABLE',
-        message: '安全確認を完了できないため、処理を停止しました。'
-      });
-    }
-
-    const moderation = await moderateContent('', [signedUrlData.signedUrl]);
+    // 同一の隔離画像バイト列を直接安全確認し、外部の画像URL取得に依存しない。
+    const moderation = await moderateReferenceImageBytes(buffer,actualContentType);
     const moderationDecision = resolveReferenceImageModerationDecision(moderation);
 
     if (!moderationDecision.ok) {
       console.error(
         '[reference-image-confirm-upload] content safety decision unavailable:',
-        moderationDecision.reason
+        moderationDecision.reason, moderation?.errorCode||null
       );
       return res.status(503).json({
         ok: false,
