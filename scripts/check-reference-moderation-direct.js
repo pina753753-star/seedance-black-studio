@@ -27,7 +27,8 @@ const root=origin+'/storage/v1/object/public/'+bucket+'/seedance/test/';
 function assertResult(result,count){
  if(result?.ok!==true||result.flagged!==false||result.checkedImageCount!==count)throw Error('direct moderation probe failed');
 }
-async function main(env=process.env,moderate=moderateReferenceImageBytes,preflight=moderateContent){
+async function main(env=process.env,moderate=moderateReferenceImageBytes,preflight=moderateContent,requiredBuild=false){
+ if(requiredBuild&&(!['preview','production','development'].includes(env.VERCEL_ENV)||!env.VERCEL_GIT_COMMIT_REF))throw Error('missing Vercel build identity');
  if(env.VERCEL_ENV!=='preview'||env.VERCEL_GIT_COMMIT_REF!=='codex/reference-moderation-direct')return;
  if(!env.OPENAI_API_KEY){throw Error('direct moderation probe missing Preview key');}
  const small=fixturePng(),large=largeFixturePng();
@@ -54,5 +55,5 @@ async function main(env=process.env,moderate=moderateReferenceImageBytes,preflig
  }finally{global.fetch=originalFetch;}
  console.log('PINA_REFERENCE_DIRECT_MODERATION passed small_near_limit_multi_reference');
 }
-if(require.main===module)main().catch(()=>{console.error('PINA_REFERENCE_DIRECT_MODERATION failed');process.exitCode=1;});
+if(require.main===module)main(process.env,moderateReferenceImageBytes,moderateContent,process.argv.includes('--vercel-build')).catch(()=>{console.error('PINA_REFERENCE_DIRECT_MODERATION failed');process.exitCode=1;});
 module.exports={main,fixturePng,largeFixturePng};

@@ -1183,3 +1183,5 @@ Supabase本番プロジェクト(`jflpjsdjmlkmkqfahxwy`, ap-northeast-1, ACTIVE_
 - Campaign reporting caveat: acquisition analytics counts provider-accepted/completed first jobs for new non-admin registrations, not attempts blocked at pricing or moderation. Zero starts cannot establish zero attempts. JST-day visit totals are not necessarily exact campaign-window counts. Do not attribute absent new signups to a downstream generation failure or infer creative performance from these numbers alone.
 
 - 2027-01-02 08:40 JST: 運営者承認を受けて対象差分を復元。対象Previewではキー未設定を成功扱いにせずビルド停止するよう実API確認を厳格化。既存本番・他ブランチは同プローブ対象外。
+
+- 2027-01-02: Previewの成功が実プローブ成功を意味するよう、Vercel buildCommandでのみビルド環境・Gitブランチ識別情報の欠落をエラー化。公式vercel.json buildCommandがダッシュボードのコマンドを上書きする仕様に従う。通常のnpm run buildは影響なし。

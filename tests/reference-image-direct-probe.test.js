@@ -23,8 +23,8 @@ test('probe is limited to exact Preview branch; real production helper receives 
   return Response.json({results:[{flagged:false,categories:{}}]});
  });
  const e={VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'codex/reference-moderation-direct',OPENAI_API_KEY:'fixture'};
- await main({...e,VERCEL_ENV:'production'});await main({...e,VERCEL_GIT_COMMIT_REF:'other'});await assert.rejects(()=>main({...e,OPENAI_API_KEY:''}),/missing Preview key/);assert.equal(requests,0);
- await main(e);assert.equal(requests,5);
+ await assert.rejects(()=>main({},undefined,undefined,true),/missing Vercel build identity/);await assert.rejects(()=>main({...e,VERCEL_GIT_COMMIT_REF:''},undefined,undefined,true),/missing Vercel build identity/);await main({...e,VERCEL_ENV:'production'},undefined,undefined,true);await main({...e,VERCEL_GIT_COMMIT_REF:'other'});await assert.rejects(()=>main({...e,OPENAI_API_KEY:''}),/missing Preview key/);assert.equal(requests,0);
+ await main(e,undefined,undefined,true);assert.equal(requests,5);
  assert.deepEqual(images.sort((a,b)=>a-b),[small.length,small.length,large.length,large.length]);
  await assert.rejects(()=>main(e,async()=>({ok:false})),/direct moderation probe failed/);
 });

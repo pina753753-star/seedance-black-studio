@@ -1,5 +1,5 @@
 {
-  "buildCommand": "npm run build && node scripts/check-kling45-reference-pricing.js && node scripts/check-reference-moderation-direct.js",
+  "buildCommand": "npm run build && node scripts/check-kling45-reference-pricing.js && node scripts/check-reference-moderation-direct.js --vercel-build",
   "outputDirectory": "public",
   "functions": {
     "api/reference-dance-confirm-upload.js": {
