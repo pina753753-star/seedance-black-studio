@@ -33,6 +33,11 @@ const publishableKey =
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
   process.env.SUPABASE_ANON_KEY ||
   '';
+const googleLoginEnabled = process.env.PINA_GOOGLE_LOGIN_ENABLED === 'true';
+const googleLoginOrigin = process.env.PINA_GOOGLE_LOGIN_ORIGIN || '';
+if (googleLoginEnabled && !/^https:\/\/[a-z0-9.-]+$/.test(googleLoginOrigin)) {
+  fail('PINA_GOOGLE_LOGIN_ORIGIN must be an exact HTTPS origin.');
+}
 const turnstileSiteKey = String(process.env.TURNSTILE_SITE_KEY || '').trim();
 
 if (turnstileSiteKey && !/^[0-9]x[A-Za-z0-9_-]{20,100}$/.test(turnstileSiteKey)) {
@@ -75,6 +80,8 @@ if (hasSupabaseOverride) {
     `  redirectTo: ${JSON.stringify(redirectTo)},`,
     `  adminRedirectTo: ${JSON.stringify(adminRedirectTo)},`,
     '  adminEmails: ["hinaran53@gmail.com"],',
+    `  googleLoginEnabled: ${googleLoginEnabled},`,
+    `  googleLoginOrigin: ${JSON.stringify(googleLoginOrigin)},`,
     `  turnstileSiteKey: ${JSON.stringify(turnstileSiteKey)}`,
     '};'
   ].join('\n');
@@ -86,7 +93,8 @@ if (hasSupabaseOverride) {
   replacement = configBlock.replace(
     /(turnstileSiteKey\s*:\s*)["'][^"']*["']/,
     `$1${JSON.stringify(turnstileSiteKey)}`
-  );
+  ).replace(/googleLoginEnabled\s*:\s*(?:true|false)/, `googleLoginEnabled: ${googleLoginEnabled}`)
+    .replace(/googleLoginOrigin\s*:\s*["'][^"']*["']/, `googleLoginOrigin: ${JSON.stringify(googleLoginOrigin)}`);
 }
 
 fs.writeFileSync(TARGET, source.replace(pattern, replacement));

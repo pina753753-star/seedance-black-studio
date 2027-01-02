@@ -40,6 +40,7 @@
         <div class="notice" style="margin-bottom:16px">
           18歳以上の方が登録できます。登録後、確認メール内のリンクを開いてからログインしてください。参照画像を使う動画生成は安全確認が完了するまで利用できません。
         </div>
+        <div id="googleLogin" hidden style="margin-bottom:12px"><button type="button" id="googleLoginBtn" class="ghost">Googleでログイン（登録済みの方）</button><div class="or">または</div></div>
         <form class="form" id="authForm">
           <div class="field"><label>メールアドレス</label><input id="email" type="email" placeholder="you@example.com" autocomplete="email" required></div>
           <div class="field"><label>パスワード</label><input id="password" type="password" placeholder="8文字以上" autocomplete="current-password" required></div>
@@ -66,9 +67,10 @@
     </section>
   </main>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="./auth-config.js?v=4a1f0c1"></script>
+  <script src="./auth-config.js?v=google1"></script>
   <script src="./auth-guard.js?v=2"></script>
   <script src="./mcp-return.js"></script>
+  <script src="./google-login.js?v=1"></script>
   <script src="./model-discovery.js?v=2"></script>
   <script src="./acquisition.js?v=1"></script>
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?onload=flowvidTurnstileReady&amp;render=explicit" defer></script>
@@ -90,6 +92,9 @@
     const cfg=window.FLOWVID_AUTH||{};
     const client=window.flowvidSupabaseClient?window.flowvidSupabaseClient():null;
     const authReady=Boolean(client);
+    const googleLogin=document.getElementById('googleLogin');
+    const googleLoginBtn=document.getElementById('googleLoginBtn');
+    let googleAvailable=false;
     function setMessage(text,type='error'){message.textContent=text;message.className='message show '+type;}
     function clearMessage(){message.textContent='';message.className='message';}
 
@@ -215,6 +220,7 @@
     function setMode(next){
       mode=next;
       const isSignup=mode==='signup';
+      googleLogin.hidden=isSignup||!googleAvailable;
       loginTab.classList.toggle('active',!isSignup);
       signupTab.classList.toggle('active',isSignup);
       submitBtn.textContent=isSignup?'アカウント作成':'ログインする';
@@ -249,6 +255,14 @@
       }catch(_){}
     }
 
+    if(authReady&&window.PinaGoogleLogin&&window.PinaMcpReturn){
+      const googlePath=window.PinaGoogleLogin.startPath(location.search,window.PinaMcpReturn);
+      window.PinaGoogleLogin.providerEnabled(cfg,location.origin,fetch.bind(window)).then(enabled=>{
+        googleAvailable=enabled;
+        googleLogin.hidden=mode==='signup'||!enabled;
+      });
+      googleLoginBtn.onclick=()=>{if(googleAvailable&&mode==='login')location.assign(googlePath);};
+    }
     loginTab.onclick=()=>setMode('login');
     signupTab.onclick=()=>setMode('signup');
     if(!authReady){setMessage('ログイン接続は未設定です。SupabaseのURLと公開可能キーを読み込めていません。数分待って再読み込みしてください。','error');submitBtn.disabled=true;}
